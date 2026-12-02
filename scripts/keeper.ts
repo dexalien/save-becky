@@ -1,0 +1,144 @@
+/**
+ * Ward keeper: opens one round per patient and resolves it from Pyth when it ends.
+ *   - Strike = live Pyth price when the round opens, seeded at 50/50.
+ *   - YES ("lives") wins if the first Pyth price published at/after endTs is >= strike.
+ *   - Every resolution carries a Memo with the evidence (price, publish time) and is appended to resolutions.jsonl.
+ *
+ * Env: KEEPER_KEYPAIR (path to a JSON keypair), RPC_URL, CLUSTER=devnet|mainnet-beta,
+ *      ROUND_SECS (default 3600), SEED_USDC (default 100), DRY_RUN=1 to only log.
+ */
+import { createRequire } from "node:module";
+import { readFileSync, appendFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { Connection, Keypair, PublicKey, Transaction, TransactionInstruction, ComputeBudgetProgram, SystemProgram, LAMPORTS_PER_SOL } from "@solana/web3.js";
+import { decodePriceUpdate } from "../src/pyth";
+
+// @anchor-lang/core is CJS; load the SDK's CJS build to avoid the Node ESM named-import issue.
+const require = createRequire(import.meta.url);
+const { AnchorProvider, Wallet } = require("@anchor-lang/core");
+const { PmAmmClient, decodeName } = require("@pm-amm/sdk");
+
+const CLUSTER = process.env.CLUSTER ?? "devnet";
+const RPC_URL = process.env.RPC_URL ?? (CLUSTER === "devnet" ? "https://api.devnet.solana.com" : "https://api.mainnet-beta.solana.com");
+const ROUND_SECS = Number(process.env.ROUND_SECS ?? 3600);
+const SEED_USDC = Number(process.env.SEED_USDC ?? 100);
+const DRY_RUN = process.env.DRY_RUN === "1";
+
+const PROGRAM_ID = new PublicKey("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y");
+const USDC_MINT = new PublicKey(CLUSTER === "devnet" ? "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ" : "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+const MEMO_PROGRAM = new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
+
+const PATIENTS = [
+  { name: "Becky", symbol: "SOL", pyth: "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE" },
+  { name: "Grandpa", symbol: "BTC", pyth: "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo" },
+];
+const NAME_RE = /^(\w+) lives if (\w+) >= \$([\d.]+)$/;
+
+const keypairPath = process.env.KEEPER_KEYPAIR;
+if (!keypairPath) throw new Error("Set KEEPER_KEYPAIR to a keypair JSON file");
+const keeper = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(keypairPath, "utf8"))));
+const conn = new Connection(RPC_URL, "confirmed");
+const provider = new AnchorProvider(conn, new Wallet(keeper), { commitment: "confirmed" });
+const client = PmAmmClient.fromProvider(provider, PROGRAM_ID, USDC_MINT);
+
+const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
+const toNum = (bn: { toString(): string }) => Number(BigInt(bn.toString()));
+
+async function pyth(account: string) {
+  const info = await conn.getAccountInfo(new PublicKey(account), "confirmed");
+  if (!info) throw new Error(`no pyth account ${account}`);
+  return decodePriceUpdate(info.data);
+}
+
+async function tick() {
+  const now = Math.floor(Date.now() / 1000);
+  const mine = (await client.fetchAllMarkets(443))
+    .filter((m: any) => m.account.authority.equals(keeper.publicKey))
+    .map((m: any) => ({ pda: m.publicKey as PublicKey, a: m.account, name: decodeName(m.account.name) as string }))
+    .filter((m: any) => NAME_RE.test(m.name));
+
+  for (const p of PATIENTS) {
+    const rounds = mine.filter((m: any) => m.name.startsWith(`${p.name} lives if`));
+
+    // 1) resolve expired rounds
+    for (const m of rounds.filter((m: any) => !m.a.resolved && toNum(m.a.endTs) <= now)) {
+      const endTs = toNum(m.a.endTs);
+      const strike = Number(NAME_RE.exec(m.name)![3]);
+      const px = await pyth(p.pyth);
+      if (px.publishTime < endTs) { log(`waiting for a Pyth update after end`, m.name); continue; }
+      const side = px.price >= strike ? "yes" : "no";
+      const evidence = { market: m.pda.toBase58(), name: m.name, endTs, pythAccount: p.pyth, price: px.price, publishTime: px.publishTime, side };
+      log("RESOLVE", evidence);
+      if (DRY_RUN) continue;
+      const ix = await client.ix.resolveMarket({ signer: keeper.publicKey, market: m.pda, side });
+      const memo = new TransactionInstruction({ programId: MEMO_PROGRAM, keys: [], data: Buffer.from(JSON.stringify({ ...evidence, v: 1 })) });
+      const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ix, memo);
+      const sig = await provider.sendAndConfirm(tx, []);
+      appendFileSync("resolutions.jsonl", JSON.stringify({ ...evidence, sig }) + "\n");
+      log("resolved", sig);
+    }
+
+    // 2) open a new round if none is live
+    if (!rounds.some((m: any) => !m.a.resolved && toNum(m.a.endTs) > now)) {
+      const px = await pyth(p.pyth);
+      if (now - px.publishTime > 120) { log("stale Pyth price, skip open", p.symbol); continue; }
+      const name = `${p.name} lives if ${p.symbol} >= $${px.price.toFixed(2)}`;
+      log("OPEN", name, `${ROUND_SECS}s`, `seed ${SEED_USDC} USDC`);
+      if (DRY_RUN) continue;
+      const res = await client.send.createMarket({ name, durationSecs: ROUND_SECS, initialPriceBps: 5000, depositUsdc: SEED_USDC });
+      log("opened", String(res.marketPda), res.signature);
+    }
+  }
+}
+
+// ---- devnet gas sponsor: tops up new player wallets with a little SOL for fees ----
+// POST /api/sponsor {"wallet":"<base58>"} → sends SPONSOR_SOL if the wallet has less than half of it.
+// Devnet only; one top-up per wallet per 24 h and a global daily cap.
+const SPONSOR_PORT = Number(process.env.SPONSOR_PORT ?? 8787);
+const SPONSOR_SOL = 0.01;
+const SPONSOR_DAILY_CAP = 300;
+const sponsored = new Map<string, number>();
+let sponsoredToday = 0;
+let sponsorDay = new Date().toDateString();
+
+async function sponsor(wallet: string): Promise<{ status: number; body: object }> {
+  if (CLUSTER !== "devnet") return { status: 403, body: { error: "devnet only" } };
+  let to: PublicKey;
+  try { to = new PublicKey(wallet); } catch { return { status: 400, body: { error: "bad wallet" } }; }
+  if (new Date().toDateString() !== sponsorDay) { sponsorDay = new Date().toDateString(); sponsoredToday = 0; }
+  const last = sponsored.get(wallet) ?? 0;
+  if (Date.now() - last < 86_400_000) return { status: 429, body: { error: "already topped up today" } };
+  if (sponsoredToday >= SPONSOR_DAILY_CAP) return { status: 429, body: { error: "daily cap reached" } };
+  const bal = await conn.getBalance(to);
+  if (bal >= (SPONSOR_SOL / 2) * LAMPORTS_PER_SOL) return { status: 200, body: { ok: true, sol: 0 } };
+  const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: keeper.publicKey, toPubkey: to, lamports: SPONSOR_SOL * LAMPORTS_PER_SOL }));
+  const sig = await provider.sendAndConfirm(tx, []);
+  sponsored.set(wallet, Date.now());
+  sponsoredToday++;
+  log("sponsored", wallet, SPONSOR_SOL, "SOL", sig);
+  return { status: 200, body: { ok: true, sol: SPONSOR_SOL, signature: sig } };
+}
+
+if (!DRY_RUN) {
+  createServer(async (req, res) => {
+    res.setHeader("access-control-allow-origin", "*");
+    res.setHeader("access-control-allow-headers", "content-type");
+    if (req.method === "OPTIONS") { res.writeHead(204).end(); return; }
+    if (req.method !== "POST" || !req.url?.startsWith("/api/sponsor")) { res.writeHead(404).end(); return; }
+    let raw = "";
+    for await (const chunk of req) { raw += chunk; if (raw.length > 1000) break; }
+    try {
+      const { status, body } = await sponsor(JSON.parse(raw).wallet);
+      res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+    } catch (e) {
+      log("sponsor error", e);
+      res.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ error: "sponsor failed" }));
+    }
+  }).listen(SPONSOR_PORT, () => log(`gas sponsor on :${SPONSOR_PORT}`));
+}
+
+log(`keeper ${keeper.publicKey.toBase58()} on ${CLUSTER}${DRY_RUN ? " (dry run)" : ""}`);
+for (;;) {
+  try { await tick(); } catch (e) { log("tick error", e); }
+  await new Promise((r) => setTimeout(r, 15_000));
+}

@@ -1,0 +1,43 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #000; color: #e8eef5; font-family: monospace; }
+body { display: grid; grid-template-columns: 1fr 360px; min-height: 100vh; }
+
+#stage { position: relative; overflow: hidden; background: #000; }
+#scene { width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; display: block; }
+
+#subtitle {
+  position: absolute; left: 0; right: 0; bottom: 6%;
+  text-align: center; padding: 0 8%;
+  font: bold clamp(16px, 2.6vw, 28px) "Arial Narrow", Arial, sans-serif;
+  color: #ffe600;
+  text-shadow: -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000, 0 3px 0 #000;
+  pointer-events: none;
+}
+
+#hud { background: #0a0f14; border-left: 3px solid #1f3f8f; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+#monitor { width: 100%; image-rendering: pixelated; border: 6px solid #c9d0d8; border-radius: 6px; background: #04140b; }
+
+#market .q { font-size: 15px; color: #ffe600; margin-bottom: 10px; }
+#market .row { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed #24313d; }
+#market .muted { color: #7b8a99; }
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+.actions button {
+  font: bold 14px monospace; padding: 14px 8px; border: 3px solid #000; cursor: pointer;
+  box-shadow: inset -3px -3px 0 rgba(0,0,0,.35), inset 3px 3px 0 rgba(255,255,255,.35);
+}
+.actions .save { background: #3dff8a; color: #03200f; }
+.actions .plug { background: #ff3b3b; color: #2a0000; }
+.actions button:disabled { opacity: .45; cursor: not-allowed; }
+
+@media (max-width: 640px) {
+  body { grid-template-columns: 1fr; grid-template-rows: 56vh auto; }
+  #hud { border-left: 0; border-top: 3px solid #1f3f8f; }
+}
+
+.stakes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 14px; }
+.stakes button { font: bold 12px monospace; padding: 8px 4px; background: #16212c; color: #c9d4df; border: 2px solid #2b3a48; cursor: pointer; }
+.stakes button.on { border-color: #ffe600; color: #ffe600; }
+.claim { width: 100%; margin-top: 10px; font: bold 14px monospace; padding: 12px; background: #ffe600; color: #221d00; border: 3px solid #000; cursor: pointer; }
+.wallet { margin-top: 16px; font-size: 12px; }
+.err { color: #ff6b6b; margin-top: 6px; word-break: break-word; }
+.tx { display: inline-block; margin-top: 8px; color: #3dff8a; }
