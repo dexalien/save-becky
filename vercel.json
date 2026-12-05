@@ -1,0 +1,5 @@
+{
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "https://save-becky-production.up.railway.app/api/:path*" }
+  ]
+}
