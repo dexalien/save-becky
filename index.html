@@ -6,11 +6,26 @@
     <title>Save Becky</title>
   </head>
   <body>
+    <section id="title">
+      <canvas></canvas>
+      <div class="logo">SAVE<br>BECKY</div>
+      <div class="tag">THE HOSPITAL WHERE THE PULSE IS THE PRICE</div>
+      <div class="start">PRESS START</div>
+      <div class="foot">ENTER · CLICK · TAP &nbsp;|&nbsp; PREDICTION MARKETS ON SOLANA · DEVNET</div>
+    </section>
+    <section id="select" hidden>
+      <h1>SELECT YOUR PATIENT</h1>
+      <div class="cards"></div>
+      <div class="info"></div>
+      <div class="foot"><button class="back">◀ TITLE</button> ◀ ▶ CHOOSE · ENTER VISIT</div>
+    </section>
     <div id="stage">
       <canvas id="scene"></canvas>
+      <div id="verdict"></div>
       <div id="subtitle"></div>
     </div>
     <aside id="hud">
+      <nav id="beds"></nav>
       <canvas id="monitor" width="320" height="200"></canvas>
       <div id="market"></div>
     </aside>

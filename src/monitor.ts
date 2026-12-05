@@ -25,7 +25,7 @@ function pqrst(t: number): number {
   return 0;
 }
 
-export function drawMonitor(ctx: CanvasRenderingContext2D, s: MonitorState, dt: number) {
+export function drawMonitor(ctx: CanvasRenderingContext2D, s: MonitorState, dt: number, onBeat?: () => void) {
   const { width: W, height: H } = ctx.canvas;
   ctx.fillStyle = "#04140b";
   ctx.fillRect(0, 0, W, H);
@@ -79,7 +79,9 @@ export function drawMonitor(ctx: CanvasRenderingContext2D, s: MonitorState, dt: 
 
   // heartbeat strip (lower band): beat rate follows survival odds
   const bpm = s.flatline ? 0 : 40 + (s.survival ?? 0.5) * 100;
+  const prevPhase = beatPhase;
   beatPhase += (bpm / 60) * dt;
+  if (!s.flatline && Math.floor(beatPhase) > Math.floor(prevPhase)) onBeat?.();
   const sample = s.flatline ? 0 : pqrst(beatPhase % 1) * (0.4 + (s.survival ?? 0.5) * 0.6);
   ecg.push(sample);
   ecg.shift();

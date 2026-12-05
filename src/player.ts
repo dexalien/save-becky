@@ -1,9 +1,10 @@
 // Player wallet (devnet burner: created in the browser, auto-funded by the pm-AMM faucet) + trades.
 import { Connection, PublicKey } from "@solana/web3.js";
-import { getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { loadOrCreateBurner, createBurnerClient, ensureFunded, getBalances, LOW, type Balances } from "./vendor/burner";
+import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { loadOrCreateBurner, createBurnerClient, ensureFunded, LOW, DEVNET, type Balances } from "./vendor/burner";
 import { quoteSwap, minOutput } from "./vendor/pm-amm-helpers";
 import type { WardMarket } from "./markets";
+import { API_BASE } from "./config";
 
 const STORAGE_KEY = "save-becky-burner";
 
@@ -17,6 +18,8 @@ export class Player {
   readonly client;
   balances: Balances = { sol: 0, usdc: 0 };
   status: "funding" | "ready" | "error" = "funding";
+  /** mint -> balance (human units), refreshed with ONE RPC call. */
+  private tokens = new Map<string, number>();
   note = "";
 
   constructor(private conn: Connection) {
@@ -35,6 +38,7 @@ export class Player {
         await this.requestGas();
         await this.refresh();
       }
+      await this.refresh().catch(() => {});
       this.status = "ready";
       if (this.balances.sol < LOW.sol) this.note = "Waiting for devnet SOL to pay fees";
       else if (balances.usdc < LOW.usdc && fund && !fund.funded) this.note = `Faucet: ${fund.reason}`;
@@ -47,7 +51,7 @@ export class Player {
   /** Devnet only: ask our keeper's gas sponsor for a little SOL to pay fees. */
   private async requestGas() {
     try {
-      const res = await fetch(import.meta.env.VITE_SPONSOR_URL ?? "/api/sponsor", {
+      const res = await fetch(`${API_BASE}/api/sponsor`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ wallet: this.address }),
@@ -59,18 +63,27 @@ export class Player {
     }
   }
 
+  /** One getBalance + one getParsedTokenAccountsByOwner: SOL, USDC and every SAVE/PLUG position. */
   async refresh() {
-    this.balances = await getBalances(this.conn, this.kp.publicKey);
+    const [lamports, accs] = await Promise.all([
+      this.conn.getBalance(this.kp.publicKey),
+      this.conn.getParsedTokenAccountsByOwner(this.kp.publicKey, { programId: TOKEN_PROGRAM_ID }),
+    ]);
+    this.tokens.clear();
+    for (const a of accs.value) {
+      const info = a.account.data.parsed.info;
+      this.tokens.set(info.mint, (this.tokens.get(info.mint) ?? 0) + Number(info.tokenAmount.uiAmount ?? 0));
+    }
+    this.balances = { sol: lamports / 1e9, usdc: this.tokens.get(DEVNET.usdcMint.toBase58()) ?? 0 };
   }
 
-  async position(m: WardMarket): Promise<Position> {
+  /** Position from the last refresh() (no RPC call: mints are PDAs derived locally). */
+  position(m: WardMarket): Position {
     const market = new PublicKey(m.pda);
-    const bal = async (mint: PublicKey) => {
-      const ata = getAssociatedTokenAddressSync(mint, this.kp.publicKey);
-      return this.conn.getTokenAccountBalance(ata).then((b) => Number(b.value.uiAmount ?? 0)).catch(() => 0);
+    return {
+      yes: this.tokens.get(this.client.yesMint(market).toBase58()) ?? 0,
+      no: this.tokens.get(this.client.noMint(market).toBase58()) ?? 0,
     };
-    const [yes, no] = await Promise.all([bal(this.client.yesMint(market)), bal(this.client.noMint(market))]);
-    return { yes, no };
   }
 
   /** SAVE = buy YES, PULL THE PLUG = buy NO. `usdc` in human units. */

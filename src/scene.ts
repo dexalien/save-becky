@@ -11,6 +11,7 @@ const mat = (color: number) => new THREE.MeshLambertMaterial({ color, flatShadin
 export interface Ward {
   setMonitorTexture(canvas: HTMLCanvasElement): void;
   setDistress(level: number): void; // 0 calm .. 1 flatline
+  setPatient(look: { hair: number; skin: number; gown: number; braids: boolean }): void;
   start(): void;
 }
 
@@ -144,6 +145,13 @@ export function createWard(canvas: HTMLCanvasElement): Ward {
       screenMat.map = tex;
       screenMat.color.set(0xffffff);
       screenMat.needsUpdate = true;
+    },
+    setPatient(look) {
+      (hair.material as THREE.MeshLambertMaterial).color.set(look.hair);
+      (head.material as THREE.MeshLambertMaterial).color.set(look.skin);
+      (torso.material as THREE.MeshLambertMaterial).color.set(look.gown);
+      (braidL.material as THREE.MeshLambertMaterial).color.set(look.hair);
+      braidL.visible = braidR.visible = look.braids;
     },
     setDistress(level) {
       distress = Math.min(1, Math.max(0, level));

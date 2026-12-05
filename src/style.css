@@ -41,3 +41,68 @@ body { display: grid; grid-template-columns: 1fr 360px; min-height: 100vh; }
 .wallet { margin-top: 16px; font-size: 12px; }
 .err { color: #ff6b6b; margin-top: 6px; word-break: break-word; }
 .tx { display: inline-block; margin-top: 8px; color: #3dff8a; }
+
+#beds { display: flex; gap: 6px; }
+#beds button { flex: 1; font: bold 11px monospace; padding: 8px 4px; background: #16212c; color: #c9d4df; border: 2px solid #2b3a48; cursor: pointer; }
+#beds button small { display: block; color: #7b8a99; font-weight: normal; }
+#beds button.on { border-color: #3dff8a; color: #3dff8a; }
+#beds .mute { flex: 0 0 40px; font-size: 16px; }
+
+#verdict {
+  position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+  font: 900 clamp(36px, 9vw, 110px) Impact, "Arial Black", sans-serif; letter-spacing: 2px;
+  opacity: 0; transform: scale(1.4); transition: opacity .25s, transform .25s;
+  text-shadow: -4px -4px 0 #000, 4px -4px 0 #000, -4px 4px 0 #000, 4px 4px 0 #000;
+}
+#verdict.show { opacity: 1; transform: scale(1); }
+#verdict.dead { color: #ff3b3b; background: rgba(60, 0, 0, .35); }
+#verdict.alive { color: #3dff8a; background: rgba(0, 40, 10, .25); }
+
+/* ---------------------------------------------------------------- game shell */
+#title, #select { position: fixed; inset: 0; z-index: 10; background: #000; color: #e8eef5; }
+#title[hidden], #select[hidden] { display: none; }
+#title { display: grid; place-items: center; align-content: center; gap: 18px; cursor: pointer; text-align: center; overflow: hidden; }
+#title canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; opacity: .55; }
+#title > :not(canvas) { position: relative; }
+#title .logo {
+  font: 900 clamp(64px, 16vw, 190px)/.85 Impact, "Arial Black", sans-serif; letter-spacing: 4px; color: #ffe600;
+  text-shadow: 0 0 0 #000, -5px -5px 0 #000, 5px -5px 0 #000, -5px 5px 0 #000, 5px 5px 0 #000, 0 10px 0 #b3001b, 0 14px 0 #000;
+  transform: rotate(-3deg);
+}
+#title .tag { font: bold clamp(12px, 1.8vw, 18px) monospace; color: #3dff8a; letter-spacing: 3px; }
+#title .start { font: bold clamp(22px, 4vw, 40px) monospace; color: #fff; letter-spacing: 6px; animation: blink 1s steps(1) infinite; margin-top: 18px; }
+#title .foot, #select .foot { position: absolute; bottom: 18px; left: 0; right: 0; text-align: center; font: 12px monospace; color: #7b8a99; letter-spacing: 2px; }
+@keyframes blink { 50% { opacity: 0; } }
+
+#select { display: flex; flex-direction: column; align-items: center; padding: 28px 16px 64px; overflow-y: auto;
+  background: radial-gradient(ellipse at 50% 30%, #102540 0%, #000 70%); }
+#select h1 { font: 900 clamp(28px, 5vw, 56px) Impact, "Arial Black", sans-serif; letter-spacing: 3px; color: #ffe600; margin: 0 0 22px;
+  text-shadow: -3px -3px 0 #000, 3px -3px 0 #000, -3px 3px 0 #000, 3px 3px 0 #000, 0 6px 0 #1f3f8f; }
+#select .cards { display: grid; grid-template-columns: repeat(5, minmax(140px, 180px)); gap: 14px; justify-content: center; }
+.card { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 8px 12px;
+  background: #0a0f14; border: 4px solid #2b3a48; color: #e8eef5; font: 12px monospace; cursor: pointer;
+  box-shadow: inset -4px -4px 0 rgba(0,0,0,.4), inset 4px 4px 0 rgba(255,255,255,.06); }
+.card canvas { width: 100%; aspect-ratio: 1; image-rendering: pixelated; background: #14202b; }
+.card .ward { font-size: 10px; color: #7b8a99; letter-spacing: 1px; }
+.card.memes .ward { color: #ff8ad8; }
+.card .name { font: 900 20px Impact, "Arial Black", sans-serif; letter-spacing: 2px; }
+.card .sym { color: #7b8a99; }
+.card .vital { font: bold 16px monospace; color: #3dff8a; }
+.card .odds b { color: #ffe600; }
+.card .status { font-size: 10px; color: #9fb0c0; min-height: 2.4em; text-align: center; }
+.card.focus { border-color: #ffe600; transform: translateY(-6px); box-shadow: 0 0 0 3px #000, 0 0 24px #ffe60066; }
+.card.focus::before { content: "P1"; position: absolute; top: -26px; font: 900 16px Impact, sans-serif; color: #ffe600; animation: blink .8s steps(1) infinite; }
+.card.locked canvas { filter: grayscale(.85) brightness(.6); }
+.card.locked .vital { color: #7b8a99; }
+.card.nope { animation: shake .3s; }
+@keyframes shake { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+#select .info { max-width: 720px; margin-top: 22px; padding: 12px 16px; border: 3px solid #1f3f8f; background: #060b10; font: 13px/1.5 monospace; text-align: center; }
+#select .info small { color: #7b8a99; }
+#select .back { font: bold 12px monospace; background: none; border: 2px solid #2b3a48; color: #c9d4df; padding: 4px 8px; margin-right: 12px; cursor: pointer; }
+#beds .wards { flex: 0 0 36px; }
+
+@media (max-width: 900px) { #select .cards { grid-template-columns: repeat(3, minmax(100px, 1fr)); } }
+@media (max-width: 640px) {
+  #select .cards { grid-template-columns: repeat(2, 1fr); width: 100%; }
+  #select .foot, #title .foot { font-size: 10px; }
+}

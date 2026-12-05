@@ -1,7 +1,7 @@
 import { Connection, PublicKey } from "@solana/web3.js";
 import { PmAmmClient, decodeName } from "@pm-amm/sdk";
 import { priceFromReserves, i80f48ToNumber } from "@pm-amm/sdk/math";
-import { PM_AMM_PROGRAM_ID, USDC_MINT, parseMarketName } from "./config";
+import { PM_AMM_PROGRAM_ID, USDC_MINT, KEEPER_AUTHORITY, API_BASE, parseMarketName } from "./config";
 
 const toNum = (bn: { toString(): string }) => Number(BigInt(bn.toString()));
 
@@ -16,8 +16,8 @@ export interface WardMarket {
   winningSide: number; // 1 = YES (lives), 2 = NO
   /** pm-AMM YES price = market-implied probability that the patient survives. */
   survival: number;
-  /** Raw decoded account (for exact quotes). */
-  account: any;
+  /** The keeper missed the closing price, so the round waits for a reviewed resolution. */
+  held?: boolean;
 }
 
 export function readOnlyClient(conn: Connection) {
@@ -36,11 +36,25 @@ function yesPrice(m: any): number {
   return m.initialPriceBps > 0 ? m.initialPriceBps / 10_000 : 0.5;
 }
 
-/** All ward markets (name format "<Patient> lives if <SYM> >= $<strike>"), newest first. */
+/** All ward markets, newest first: from the keeper's snapshot, or straight from RPC if it is unreachable. */
 export async function fetchWardMarkets(conn: Connection): Promise<WardMarket[]> {
+  try {
+    const res = await fetch(`${API_BASE}/api/markets`);
+    if (res.ok) {
+      const snap = await res.json();
+      if (Date.now() / 1000 - snap.updatedAt < 120) return snap.markets as WardMarket[];
+    }
+  } catch {
+    /* fall back to RPC */
+  }
+  return fetchWardMarketsRpc(conn);
+}
+
+async function fetchWardMarketsRpc(conn: Connection): Promise<WardMarket[]> {
   const all = await readOnlyClient(conn).fetchAllMarkets(443);
   const out: WardMarket[] = [];
   for (const { publicKey, account: m } of all) {
+    if (m.authority.toBase58() !== KEEPER_AUTHORITY) continue;
     const name = decodeName(m.name);
     const parsed = parseMarketName(name);
     if (!parsed) continue;
@@ -52,7 +66,6 @@ export async function fetchWardMarkets(conn: Connection): Promise<WardMarket[]> 
       resolved: m.resolved,
       winningSide: m.winningSide,
       survival: yesPrice(m),
-      account: m,
     });
   }
   return out.sort((a, b) => b.endTs - a.endTs);
