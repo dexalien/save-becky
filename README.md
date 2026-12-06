@@ -11,7 +11,7 @@ A satirical, PS2-style hospital ward on Solana where every patient's heartbeat i
 
 ## Who it's for
 Prediction markets are one of the clearest uses of a blockchain, yet most people bounce off them: order books, share prices, slippage and resolution rules are a lot to take in before a first bet. Save Becky is the first market for someone who has never used one.
-- **One question per round:** will the price be at or above the line in an hour? The answer is a heartbeat on a hospital monitor that anyone can read.
+- **One question per round:** will the price be at or above the line in 15 minutes? The answer is a heartbeat on a hospital monitor that anyone can read.
 - **The odds are the patient's health.** The monitor's heart rate is the market's survival probability, so you watch the market move without reading a chart.
 - **No setup:** a funded guest wallet on the first visit, and gas sponsored by the keeper.
 - **A reason to come back:** each win lets you add a cosmetic item to your patient's room, a losing streak slowly turns the room into a horror set, and the ranking lets you spy on other players' rooms. All of it is rebuilt from on-chain data.
@@ -19,13 +19,13 @@ Prediction markets are one of the clearest uses of a blockchain, yet most people
 The same loop works for any asset with a price feed: SOL and BTC today, meme coins next, then whatever a community wants to watch together.
 
 ## Why Solana
-- **Hourly rounds only make sense when transactions cost a fraction of a cent.** Every round costs the keeper an open, a resolution, a seed withdrawal and a claim, and each player pays for a bet and a claim. On Solana that is a rounding error, so a one-hour market with a 1 USDC bet is viable.
+- **15-minute rounds only make sense when transactions cost a fraction of a cent.** Every round costs the keeper an open, a resolution, a seed withdrawal and a claim, and each player pays for a bet and a claim. On Solana that is a rounding error, so a 15-minute market with a 1 USDC bet is viable, and a player can play several rounds in one visit.
 - **Fast confirmation keeps it a game:** a bet lands in about a second, so it feels like pressing a button, not submitting a form.
 - **The oracle is on the same chain.** Pyth publishes prices to Solana accounts the keeper reads at the close, and the resolution transaction carries that evidence in a Memo, so anyone can check how each round was settled.
 - **No backend database:** the ranking, stats and room items come from transaction history. A room item is a Memo signed by the winner's wallet, valid only if that wallet won the round.
 
 ## How a round works
-1. The keeper reads the live price from Pyth and opens a market: `Becky lives if SOL >= $72.30`, seeded at 50/50, lasting one hour.
+1. The keeper reads the live price from Pyth and opens a market: `Becky lives if SOL >= $72.30`, seeded at 50/50, lasting 15 minutes.
 2. Players buy SAVE (YES) or PULL THE PLUG (NO). The bedside monitor shows the live price against the line, and its heart rate is the market's survival odds.
 3. When the round ends, the keeper reads the first Pyth price published at or after the end time and resolves the market. Winners claim 1 USDC per winning token. The keeper withdraws its seed liquidity just before resolving and redeems it afterwards, so each round's seed is reused.
 4. If the keeper missed the close (the price it can read was published more than `MAX_LATE_SECS` after the end), it never resolves with that later price. The round is held for review, the app shows it as *under review*, and it is resolved with `npm run resolve-held` and evidence from another source, which is recorded in the Memo as a manual resolution.
@@ -86,7 +86,7 @@ Environment variables:
 |---|---|---|
 | `CLUSTER` | `devnet` | `devnet` or `mainnet-beta` |
 | `RPC_URL` | public endpoint | Solana RPC |
-| `ROUND_SECS` | `3600` | round length (program minimum: 300) |
+| `ROUND_SECS` | `900` | round length (program minimum: 300) |
 | `SEED_USDC` | `100` | liquidity seeded into each new round |
 | `MAX_LATE_SECS` | `60` | latest a closing price may be published after the end and still resolve automatically |
 | `DRY_RUN` | — | `1` to log without sending transactions |
@@ -101,4 +101,4 @@ Environment variables:
 - [Wallet Standard](https://github.com/wallet-standard/wallet-standard) for wallet connection
 
 ## Status
-Built during the Solana Perps and Prediction Markets hackathon (December 2026). Live on devnet: two patients (SOL, BTC) with hourly rounds, the ranking, room items and wallet connection. Next: the meme ward (Pepito/PEPE, Hatty/WIF, Shibo/BONK) and 3D character models.
+Built during the Solana Perps and Prediction Markets hackathon (December 2026). Live on devnet: two patients (SOL, BTC) with 15-minute rounds, the ranking, room items and wallet connection. Next: the meme ward (Pepito/PEPE, Hatty/WIF, Shibo/BONK) and 3D character models.

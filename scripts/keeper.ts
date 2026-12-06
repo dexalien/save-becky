@@ -8,7 +8,7 @@
  *     review and logged to held.jsonl; resolve it with scripts/resolve-held.ts and evidence from another source.
  *
  * Env: KEEPER_KEYPAIR (path to a JSON keypair) or KEEPER_SECRET (its contents, for hosts), RPC_URL, CLUSTER=devnet|mainnet-beta,
- *      ROUND_SECS (default 3600), SEED_USDC (default 100), MAX_LATE_SECS (default 60), DRY_RUN=1 to only log,
+ *      ROUND_SECS (default 900), SEED_USDC (default 100), MAX_LATE_SECS (default 60), DRY_RUN=1 to only log,
  *      READ_ONLY=1 to only serve the API (markets + ranking) without opening, resolving or sponsoring: for local dev
  *      while the hosted keeper runs.
  */
@@ -28,7 +28,7 @@ const { priceFromReserves, i80f48ToNumber } = require("@pm-amm/sdk/math");
 
 const CLUSTER = process.env.CLUSTER ?? "devnet";
 const RPC_URL = process.env.RPC_URL ?? (CLUSTER === "devnet" ? "https://api.devnet.solana.com" : "https://api.mainnet-beta.solana.com");
-const ROUND_SECS = Number(process.env.ROUND_SECS ?? 3600);
+const ROUND_SECS = Number(process.env.ROUND_SECS ?? 900);
 const SEED_USDC = Number(process.env.SEED_USDC ?? 100);
 const READ_ONLY = process.env.READ_ONLY === "1";
 const DRY_RUN = process.env.DRY_RUN === "1" || READ_ONLY;

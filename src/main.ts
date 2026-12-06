@@ -142,7 +142,7 @@ function showVerdict(m: WardMarket) {
     say({ who: "nurse", text: "Time of death... next block." }, { who: "doctor", text: "Somebody's PULL THE PLUG position just printed." });
   } else {
     reviveChime();
-    say({ who: "doctor", text: `${p.name} pulled through!` }, { who: "mom", text: "Can we go home now?" }, { who: "doctor", text: "New round in one hour." });
+    say({ who: "doctor", text: `${p.name} pulled through!` }, { who: "mom", text: "Can we go home now?" }, { who: "doctor", text: "Next patient in a few minutes." });
   }
 }
 
@@ -307,7 +307,10 @@ document.getElementById("market")!.addEventListener("click", async (ev) => {
   } catch (e) {
     console.error(e);
     const mapped = mapAnchorError(e);
-    errorMsg = mapped?.name === "InsufficientBalance"
+    const raw = e instanceof Error ? e.message : String(e);
+    errorMsg = player.wallet && /Blockhash not found|simulation failed/i.test(raw) && !mapped
+      ? `${player.wallet.name} looks set to Mainnet. Switch it to Devnet (Settings → Developer Settings → Testnet Mode) and try again.`
+      : mapped?.name === "InsufficientBalance"
       ? "Nothing left to claim here (already claimed?)."
       : mapped ? `${mapped.name}: ${mapped.msg ?? ""}` : e instanceof Error ? e.message.slice(0, 140) : "Transaction failed";
     await pollMarkets().catch(() => {});
