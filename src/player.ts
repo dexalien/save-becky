@@ -1,12 +1,18 @@
-// Player wallet (devnet burner: created in the browser, auto-funded by the pm-AMM faucet) + trades.
-import { Connection, PublicKey } from "@solana/web3.js";
-import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
+// Player wallet + trades. Starts as a guest (devnet burner created in the browser); can switch to a real wallet
+// (Phantom, Solflare…). Either way the pm-AMM faucet funds it with test USDC and the keeper sponsors a little SOL.
+import { Connection, PublicKey, ComputeBudgetProgram, TransactionInstruction, SystemProgram } from "@solana/web3.js";
+import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync, createAssociatedTokenAccountIdempotentInstruction } from "@solana/spl-token";
+import { MEMO_PREFIX } from "./items";
+import { AnchorProvider } from "@anchor-lang/core";
+import { PmAmmClient } from "@pm-amm/sdk";
 import { loadOrCreateBurner, createBurnerClient, ensureFunded, LOW, DEVNET, type Balances } from "./vendor/burner";
+import type { ConnectedWallet } from "./wallets";
 import { quoteSwap, minOutput } from "./vendor/pm-amm-helpers";
 import type { WardMarket } from "./markets";
 import { API_BASE } from "./config";
 
 const STORAGE_KEY = "save-becky-burner";
+const MEMO_PROGRAM = new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
 
 export interface Position {
   yes: number; // tokens (human units)
@@ -14,8 +20,10 @@ export interface Position {
 }
 
 export class Player {
-  readonly kp = loadOrCreateBurner(STORAGE_KEY);
-  readonly client;
+  private readonly guest = loadOrCreateBurner(STORAGE_KEY);
+  /** Connected real wallet, or null while playing as a guest. */
+  wallet: ConnectedWallet | null = null;
+  client: PmAmmClient;
   balances: Balances = { sol: 0, usdc: 0 };
   status: "funding" | "ready" | "error" = "funding";
   /** mint -> balance (human units), refreshed with ONE RPC call. */
@@ -23,16 +31,33 @@ export class Player {
   note = "";
 
   constructor(private conn: Connection) {
-    this.client = createBurnerClient(conn, this.kp);
+    this.client = createBurnerClient(conn, this.guest);
+  }
+
+  get publicKey(): PublicKey {
+    return this.wallet?.publicKey ?? this.guest.publicKey;
   }
 
   get address() {
-    return this.kp.publicKey.toBase58();
+    return this.publicKey.toBase58();
+  }
+
+  /** Switch to a real wallet (null = back to the guest wallet), then fund and refresh it. */
+  async use(wallet: ConnectedWallet | null) {
+    this.wallet = wallet;
+    this.client = wallet
+      ? PmAmmClient.fromProvider(new AnchorProvider(this.conn, wallet, { commitment: "confirmed" }), DEVNET.programId, DEVNET.usdcMint)
+      : createBurnerClient(this.conn, this.guest);
+    this.status = "funding";
+    this.note = "";
+    this.tokens.clear();
+    this.balances = { sol: 0, usdc: 0 };
+    await this.init();
   }
 
   async init() {
     try {
-      const { balances, fund } = await ensureFunded(this.conn, this.kp.publicKey);
+      const { balances, fund } = await ensureFunded(this.conn, this.publicKey);
       this.balances = balances;
       if (balances.sol < LOW.sol) {
         await this.requestGas();
@@ -66,8 +91,8 @@ export class Player {
   /** One getBalance + one getParsedTokenAccountsByOwner: SOL, USDC and every SAVE/PLUG position. */
   async refresh() {
     const [lamports, accs] = await Promise.all([
-      this.conn.getBalance(this.kp.publicKey),
-      this.conn.getParsedTokenAccountsByOwner(this.kp.publicKey, { programId: TOKEN_PROGRAM_ID }),
+      this.conn.getBalance(this.publicKey),
+      this.conn.getParsedTokenAccountsByOwner(this.publicKey, { programId: TOKEN_PROGRAM_ID }),
     ]);
     this.tokens.clear();
     for (const a of accs.value) {
@@ -98,9 +123,29 @@ export class Player {
     return { sig, tokens: q.out / 1_000_000 };
   }
 
-  async claim(m: WardMarket) {
-    const sig = await this.client.send.claimWinnings(new PublicKey(m.pda));
+  /** Claim the winnings; `item` (room decor) is recorded in the same transaction as a Memo signed by this wallet. */
+  async claim(m: WardMarket, item?: string) {
+    const market = new PublicKey(m.pda);
+    const owner = this.publicKey;
+    const atas = [this.client.yesMint(market), this.client.noMint(market), DEVNET.usdcMint].map((mint) =>
+      createAssociatedTokenAccountIdempotentInstruction(owner, getAssociatedTokenAddressSync(mint, owner), owner, mint));
+    const ixs = [
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }),
+      ...atas,
+      await this.client.ix.claimWinnings({ signer: owner, market, collateralMint: DEVNET.usdcMint }),
+    ];
+    if (item) ixs.push(new TransactionInstruction({ programId: MEMO_PROGRAM, keys: [{ pubkey: owner, isSigner: true, isWritable: false }], data: Buffer.from(MEMO_PREFIX + item) }));
+    const sig = await this.client.sendIxs(ixs);
     await this.refresh();
     return sig;
+  }
+
+  /** Pick the item for a round already claimed: Memo + a 0-lamport transfer that ties the tx to the round's account. */
+  async pickItem(m: { pda: string }, item: string) {
+    const owner = this.publicKey;
+    return this.client.sendIxs([
+      SystemProgram.transfer({ fromPubkey: owner, toPubkey: new PublicKey(m.pda), lamports: 0 }),
+      new TransactionInstruction({ programId: MEMO_PROGRAM, keys: [{ pubkey: owner, isSigner: true, isWritable: false }], data: Buffer.from(MEMO_PREFIX + item) }),
+    ]);
   }
 }

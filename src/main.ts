@@ -6,13 +6,15 @@ import { capitalPhi, formatTimeRemaining } from "@pm-amm/sdk/math";
 import { solscanTxUrl, mapAnchorError } from "@pm-amm/sdk";
 import { RPC_URL, PATIENTS, OPEN_PATIENTS, type Patient } from "./config";
 import { readPythPrice } from "./pyth";
-import { fetchWardMarkets, type WardMarket } from "./markets";
+import { fetchWardMarkets, fetchLedger, type WardMarket } from "./markets";
+import { offerFor, ITEMS, ITEM_BY_ID, type LedgerPlayer } from "./items";
 import { drawMonitor, type MonitorState } from "./monitor";
 import { createWard } from "./scene";
 import { say, INTRO, DROPPING, RECOVERING } from "./subtitles";
 import { Player, type Position } from "./player";
 import { unlockAudio, beep, startFlatline, stopFlatline, reviveChime, toggleMute, isMuted } from "./audio";
 import { createMenus } from "./menus";
+import { listWallets, connectWallet, reconnectSaved, onWalletsChange } from "./wallets";
 
 const conn = new Connection(RPC_URL, "confirmed");
 let patient: Patient = PATIENTS[0];
@@ -40,7 +42,20 @@ let lastTx: { label: string; sig: string } | null = null;
 let errorMsg = "";
 let claimable: { m: WardMarket; amount: number }[] = [];
 let mood: "calm" | "dropping" | "recovering" = "calm";
-player.init().then(renderPanel);
+/** This wallet's line in the on-chain ranking (items, losing streak, rounds won without an item yet). */
+let myRoom: LedgerPlayer | undefined;
+/** Someone else's room we are spying on from the ranking. */
+let visiting: LedgerPlayer | null = null;
+/** Wallet chooser open in the panel (several wallets installed). */
+let choosingWallet = false;
+// Reconnect the wallet used last time (no popup); otherwise play as a guest.
+reconnectSaved().then(async (w) => {
+  if (w) await player.use(w);
+  else await player.init();
+  renderPanel();
+  refreshRoom();
+});
+onWalletsChange(() => renderPanel());
 
 const lived = (p: Patient) => (p.pronoun === "she" ? "SHE LIVED" : "HE LIVED");
 const patientOf = (m: WardMarket) => PATIENTS.find((p) => p.name === m.patient) ?? patient;
@@ -189,10 +204,14 @@ function renderPanel() {
   for (const c of claimable)
     html += `<button class="claim" data-claim="${c.m.pda}" ${busy ? "disabled" : ""}>CLAIM ${c.amount.toFixed(2)} USDC · ${c.m.patient} ${c.m.winningSide === 1 ? "lived" : "flatlined"} @ $${c.m.strike}</button>`;
 
+  const claimablePdas = new Set(claimable.map((c) => c.m.pda));
+  for (const pda of myRoom?.pending ?? [])
+    if (!claimablePdas.has(pda)) html += `<button class="pick" data-pick="${pda}" ${busy ? "disabled" : ""}>🎁 PICK YOUR ITEM · round won</button>`;
   html += `<div class="wallet">
       <div class="row"><span>Your bets</span><b>${position.yes.toFixed(2)} SAVE · ${position.no.toFixed(2)} PLUG</b></div>
+      <div class="row"><span>Your room</span><b>${(myRoom?.items ?? []).map((id) => ITEM_BY_ID.get(id)?.icon ?? "").join("") || "empty: win a round"}</b></div>
       <div class="row"><span>Wallet</span><b>${player.status === "funding" ? "funding…" : `${player.balances.usdc.toFixed(2)} USDC`}</b></div>
-      <div class="row muted"><span>${player.address.slice(0, 4)}…${player.address.slice(-4)} · devnet test money</span></div>
+      ${walletLine()}
       ${player.note ? `<div class="row muted"><span>${player.note}</span></div>` : ""}
       ${errorMsg ? `<div class="err">${errorMsg}</div>` : ""}
       ${lastTx ? `<a class="tx" href="${solscanTxUrl(lastTx.sig, "devnet")}" target="_blank" rel="noopener">${lastTx.label} ↗</a>` : ""}
@@ -203,6 +222,7 @@ function renderPanel() {
 function renderBeds() {
   document.getElementById("beds")!.innerHTML =
     `<button data-wards class="wards" title="Patient select">◀</button>` +
+    `<button data-ranking class="wards" title="Ranking">🏆</button>` +
     OPEN_PATIENTS.map((p) => `<button data-bed="${p.id}" class="${p === patient ? "on" : ""}">BED ${PATIENTS.indexOf(p) + 1} · ${p.name.toUpperCase()} <small>${p.symbol}</small></button>`).join("") +
     `<button data-mute class="mute" title="Sound">${isMuted() ? "🔇" : "🔊"}</button>`;
 }
@@ -245,6 +265,7 @@ document.getElementById("beds")!.addEventListener("click", (ev) => {
   if (!t) return;
   if (t.dataset.mute !== undefined) { toggleMute(); return renderBeds(); }
   if (t.dataset.wards !== undefined) return menus.showSelect();
+  if (t.dataset.ranking !== undefined) return menus.showRanking();
   const p = PATIENTS.find((x) => x.id === t.dataset.bed);
   if (p) switchPatient(p);
 });
@@ -254,7 +275,9 @@ document.getElementById("market")!.addEventListener("click", async (ev) => {
   const t = (ev.target as HTMLElement).closest("button");
   if (!t || t.disabled) return;
   if (t.dataset.stake) { stake = Number(t.dataset.stake); return renderPanel(); }
-  if (!market && !t.dataset.claim) return;
+  if (t.dataset.connect !== undefined) return startConnect(t.dataset.connect);
+  if (t.dataset.disconnect !== undefined) { await player.wallet?.disconnect(); await switchWallet(null); return; }
+  if (!market && !t.dataset.claim && !t.dataset.pick) return;
   busy = true; errorMsg = ""; renderPanel();
   try {
     if (t.dataset.bet && market) {
@@ -267,8 +290,17 @@ document.getElementById("market")!.addEventListener("click", async (ev) => {
     } else if (t.dataset.claim) {
       const c = claimable.find((x) => x.m.pda === t.dataset.claim);
       if (c) {
-        lastTx = { label: `Claimed ${c.amount.toFixed(2)} USDC`, sig: await player.claim(c.m) };
-        say({ who: "doctor", text: "Pleasure doing business. Next patient!" });
+        const item = await pickItem(c.m.pda);
+        lastTx = { label: `Claimed ${c.amount.toFixed(2)} USDC${item ? ` + ${ITEM_BY_ID.get(item)!.name}` : ""}`, sig: await player.claim(c.m, item ?? undefined) };
+        if (item) addToRoom(item, c.m.pda);
+        say({ who: "doctor", text: item ? `Nice ${ITEM_BY_ID.get(item)!.name.toLowerCase()}. Very... therapeutic.` : "Pleasure doing business. Next patient!" });
+      }
+    } else if (t.dataset.pick) {
+      const pda = t.dataset.pick;
+      const item = await pickItem(pda);
+      if (item) {
+        lastTx = { label: `Added ${ITEM_BY_ID.get(item)!.name} to your room`, sig: await player.pickItem({ pda }, item) };
+        addToRoom(item, pda);
       }
     }
     await pollMarkets();
@@ -284,6 +316,124 @@ document.getElementById("market")!.addEventListener("click", async (ev) => {
     renderPanel();
   }
 });
+
+// ---------------------------------------------------------------- wallet
+
+const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
+
+function walletLine() {
+  if (choosingWallet) {
+    const ws = listWallets();
+    return `<div class="wallets">${ws.length
+      ? ws.map((w) => `<button data-connect="${w.name}"><img src="${w.icon}" alt="">${w.name}</button>`).join("")
+      : `<span class="muted">No Solana wallet found. Install Phantom or Solflare, or keep playing as a guest.</span>`}
+      <button data-connect="" class="muted">cancel</button></div>`;
+  }
+  if (player.wallet)
+    return `<div class="row"><span><img class="wicon" src="${player.wallet.icon}" alt=""> ${player.wallet.name} · ${short(player.address)}</span><button class="link" data-disconnect>disconnect</button></div>
+      <div class="row muted"><span>Devnet test money. Set your wallet to Devnet if it shows warnings.</span></div>`;
+  return `<div class="row"><span>Guest · ${short(player.address)}</span><button class="link strong" data-connect="?">CONNECT WALLET</button></div>
+    <div class="row muted"><span>Play as a guest, or connect Phantom / Solflare to keep your room and rank.</span></div>`;
+}
+
+async function startConnect(name: string | undefined) {
+  if (name === "") { choosingWallet = false; return renderPanel(); } // cancel
+  const ws = listWallets();
+  const w = name && name !== "?" ? ws.find((x) => x.name === name) : ws.length === 1 ? ws[0] : undefined;
+  if (!w) { choosingWallet = true; return renderPanel(); }
+  choosingWallet = false;
+  try { await switchWallet(await connectWallet(w)); }
+  catch (e) { errorMsg = e instanceof Error ? e.message.slice(0, 120) : "Wallet connection cancelled"; renderPanel(); }
+}
+
+async function switchWallet(w: Awaited<ReturnType<typeof connectWallet>> | null) {
+  myRoom = undefined;
+  claimable = [];
+  position = { yes: 0, no: 0 };
+  lastTx = null;
+  renderPanel();
+  await player.use(w);
+  say({ who: "nurse", text: w ? `Signed in with ${w.name}. Your room follows your wallet now.` : "Back to the guest pass." });
+  await Promise.all([pollMarkets(), refreshRoom()]);
+}
+
+// ---------------------------------------------------------------- rooms
+
+// Dev preview: ?decor=all (or ?decor=duck,crt) &streak=3 shows items / losing-streak effects without winning rounds.
+const DEV_DECOR = import.meta.env.DEV ? new URLSearchParams(location.search) : null;
+
+function showDecor() {
+  const r = visiting ?? myRoom;
+  const d = DEV_DECOR?.get("decor");
+  if (d != null) return ward.setDecor(d === "all" ? ITEMS.map((i) => i.id) : d.split(","), Number(DEV_DECOR!.get("streak") ?? 0));
+  ward.setDecor(r?.items ?? [], r?.lossStreak ?? 0);
+}
+
+async function refreshRoom() {
+  const led = await fetchLedger();
+  if (!led) return;
+  const fresh = led.players.find((p) => p.wallet === player.address);
+  if (fresh) {
+    // keep picks just sent until the keeper has indexed them
+    for (const [pda, item] of picked) {
+      if (fresh.itemRounds.includes(pda)) picked.delete(pda);
+      else { fresh.items.push(item); fresh.itemRounds.push(pda); fresh.lossStreak = 0; }
+    }
+    savePicks();
+    fresh.pending = fresh.pending.filter((pda) => !picked.has(pda));
+    myRoom = fresh;
+  }
+  if (visiting) visiting = led.players.find((p) => p.wallet === visiting!.wallet) ?? visiting;
+  showDecor();
+  renderPanel();
+}
+
+/** round → item just picked, not yet in the keeper's ranking (kept across reloads until it is). */
+const PICKS_KEY = "save-becky-picks";
+const picked = new Map<string, string>((() => { try { return JSON.parse(localStorage.getItem(PICKS_KEY) ?? "[]"); } catch { return []; } })());
+const savePicks = () => localStorage.setItem(PICKS_KEY, JSON.stringify([...picked]));
+function addToRoom(item: string, pda: string) {
+  picked.set(pda, item);
+  savePicks();
+  myRoom ??= { wallet: player.address, nick: "", rounds: 0, wins: 0, losses: 0, staked: 0, pnl: 0, lossStreak: 0, items: [], itemRounds: [], pending: [] };
+  myRoom.items.push(item);
+  myRoom.itemRounds.push(pda);
+  myRoom.lossStreak = 0;
+  myRoom.pending = myRoom.pending.filter((p) => p !== pda);
+  showDecor();
+}
+
+/** Three-item menu (fixed per wallet + round). Resolves with the chosen id, or null for "not now". */
+function pickItem(pda: string): Promise<string | null> {
+  const el = document.getElementById("picker")!;
+  const offer = offerFor(player.address, pda);
+  el.querySelector(".items")!.innerHTML = offer
+    .map((i) => `<button data-item="${i.id}"><span class="ic">${i.icon}</span><b>${i.name}</b><small>${i.blurb}</small></button>`).join("");
+  el.hidden = false;
+  reviveChime();
+  return new Promise((resolve) => {
+    el.onclick = (ev) => {
+      const b = (ev.target as HTMLElement).closest<HTMLElement>("button");
+      if (!b) return;
+      el.hidden = true;
+      el.onclick = null;
+      resolve(b.dataset.item ?? null);
+    };
+  });
+}
+
+function visit(p: LedgerPlayer) {
+  visiting = p.wallet === player.address ? null : p;
+  if (!entered) enterWard(OPEN_PATIENTS[0]);
+  showDecor();
+  const el = document.getElementById("visit")!;
+  if (!visiting) { el.hidden = true; return; }
+  el.innerHTML = `👁 SPYING ON <b>${p.nick}</b>'S ROOM · ${p.wins}-${p.losses} · ${p.pnl >= 0 ? "+" : ""}${p.pnl.toFixed(2)} USDC
+    ${p.lossStreak >= 2 ? ` · <span class="down">${p.lossStreak} LOSSES IN A ROW</span>` : ""} <button>BACK TO MY ROOM</button>`;
+  el.hidden = false;
+  el.querySelector("button")!.onclick = () => { visiting = null; el.hidden = true; showDecor(); };
+  setTimeout(() => say({ who: "nurse", text: p.items.length ? `Visiting hours. Don't touch the ${ITEM_BY_ID.get(p.items[p.items.length - 1])!.name.toLowerCase()}.` : "Empty room. Not a single win. Tragic." }), 900);
+}
 
 // ---------------------------------------------------------------- loop
 
@@ -302,5 +452,9 @@ pollMarkets().then(scheduleMarketPoll);
 setInterval(pollPrice, 4000);
 setInterval(renderPanel, 1000); // countdown
 
-const menus = createMenus(conn, enterWard);
+showDecor();
+refreshRoom();
+setInterval(refreshRoom, 20_000);
+
+const menus = createMenus(conn, { onEnter: enterWard, onVisit: visit, me: () => player.address });
 menus.showTitle();

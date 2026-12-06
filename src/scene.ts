@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { createDecor } from "./decor";
 
 // Placeholder low-poly ward. Real models + face textures come later (see research).
 // Look: tiny internal resolution, nearest upscale, flat shading, choppy 12 fps.
@@ -12,6 +13,8 @@ export interface Ward {
   setMonitorTexture(canvas: HTMLCanvasElement): void;
   setDistress(level: number): void; // 0 calm .. 1 flatline
   setPatient(look: { hair: number; skin: number; gown: number; braids: boolean }): void;
+  /** Cosmetic items in the room + how many rounds in a row were lost (flies, wilted flowers, flicker). */
+  setDecor(items: string[], lossStreak: number): void;
   start(): void;
 }
 
@@ -28,7 +31,8 @@ export function createWard(canvas: HTMLCanvasElement): Ward {
   camera.position.set(2.6, 1.7, 3.4);
   const lookAt = new THREE.Vector3(0, 0.8, 0);
 
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x9fb3c8, 1.6));
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x9fb3c8, 1.6);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xffffff, 1.2);
   sun.position.set(3, 5, 2);
   scene.add(sun);
@@ -46,6 +50,7 @@ export function createWard(canvas: HTMLCanvasElement): Ward {
   const windowPane = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.1), mat(0x9fd0ff));
   windowPane.position.set(-1.8, 1.7, -3.96);
   scene.add(windowPane);
+  const decor = createDecor({ scene, sun, hemi, room, windowPane });
 
   // bed
   const bed = new THREE.Group();
@@ -110,9 +115,39 @@ export function createWard(canvas: HTMLCanvasElement): Ward {
   scene.add(doctor);
 
   let distress = 0;
+  let streak = 0;
+  let ghostFrames = 0;
   let acc = 0;
   let last = performance.now();
   let t = 0;
+
+  /** Losing streaks break the doctor: twitches at 2, a full PS2 glitch at 3+ (and sometimes he's right behind you). */
+  const DOC_HOME = new THREE.Vector3(-1.5, 0, 0.4);
+  function glitchDoctor() {
+    doctor.position.copy(DOC_HOME);
+    doctor.scale.set(1, 1, 1);
+    doctor.visible = true;
+    dHead.rotation.set(0, 0, 0);
+    coat.rotation.z = 0;
+    if (streak < 2) return;
+    const odds = streak >= 3 ? 0.35 : 0.06;
+    if (Math.random() < odds) {
+      doctor.position.x += (Math.random() - 0.5) * (streak >= 3 ? 0.5 : 0.15);
+      doctor.position.y += (Math.random() - 0.5) * 0.08;
+      doctor.scale.set(1 + (Math.random() - 0.5) * 0.7, 1 + (Math.random() - 0.5) * 0.5, 1);
+      coat.rotation.z = (Math.random() - 0.5) * 0.5;
+    }
+    if (streak < 3) return;
+    if (Math.random() < 0.2) dHead.rotation.set(Math.random() * 6, Math.random() * 6, 0); // head spins the wrong way
+    if (Math.random() < 0.06) doctor.visible = false;
+    if (Math.random() < 0.08) doctor.rotation.y = Math.atan2(camera.position.x - doctor.position.x, camera.position.z - doctor.position.z); // stares at you
+    if (ghostFrames === 0 && Math.random() < 0.006) ghostFrames = 3;
+    if (ghostFrames > 0) {
+      ghostFrames--;
+      doctor.position.set(1.9, 0, 2.3); // right next to the camera
+      doctor.rotation.y = Math.atan2(camera.position.x - 1.9, camera.position.z - 2.3);
+    }
+  }
 
   function frame(now: number) {
     requestAnimationFrame(frame);
@@ -131,7 +166,9 @@ export function createWard(canvas: HTMLCanvasElement): Ward {
 
     head.rotation.z = distress > 0.95 ? 0.6 : Math.sin(t * 0.8) * 0.05;
     doctor.rotation.y = Math.sin(t * 0.5) * 0.4 + 0.9;
+    glitchDoctor();
     if (screenMat.map) screenMat.map.needsUpdate = true;
+    decor.update(t);
 
     renderer.render(scene, camera);
   }
@@ -155,6 +192,10 @@ export function createWard(canvas: HTMLCanvasElement): Ward {
     },
     setDistress(level) {
       distress = Math.min(1, Math.max(0, level));
+    },
+    setDecor(items, lossStreak) {
+      decor.set(items, lossStreak);
+      streak = lossStreak;
     },
     start() {
       requestAnimationFrame(frame);

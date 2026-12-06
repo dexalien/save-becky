@@ -17,12 +17,24 @@
       <h1>SELECT YOUR PATIENT</h1>
       <div class="cards"></div>
       <div class="info"></div>
-      <div class="foot"><button class="back">◀ TITLE</button> ◀ ▶ CHOOSE · ENTER VISIT</div>
+      <div class="foot"><button class="back">◀ TITLE</button> ◀ ▶ CHOOSE · ENTER VISIT · <button class="to-ranking">R · RANKING</button></div>
+    </section>
+    <section id="ranking" hidden>
+      <h1>WARD RANKING</h1>
+      <div class="totals"></div>
+      <table><thead><tr><th>#</th><th>PLAYER</th><th>W-L</th><th>P&amp;L</th><th>ROOM</th><th></th></tr></thead><tbody></tbody></table>
+      <div class="foot"><button class="back">◀ BACK</button> · CLICK A ROOM TO SPY ON IT · ALL FROM ON-CHAIN DATA</div>
+    </section>
+    <section id="picker" hidden>
+      <h2>YOU SAVED A LIFE. PICK ONE FOR YOUR ROOM</h2>
+      <div class="items"></div>
+      <div class="foot"><button class="skip">NOT NOW</button> · cosmetic only · written on-chain with your claim</div>
     </section>
     <div id="stage">
       <canvas id="scene"></canvas>
       <div id="verdict"></div>
       <div id="subtitle"></div>
+      <div id="visit" hidden></div>
     </div>
     <aside id="hud">
       <nav id="beds"></nav>

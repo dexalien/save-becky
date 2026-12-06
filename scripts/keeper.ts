@@ -8,7 +8,9 @@
  *     review and logged to held.jsonl; resolve it with scripts/resolve-held.ts and evidence from another source.
  *
  * Env: KEEPER_KEYPAIR (path to a JSON keypair) or KEEPER_SECRET (its contents, for hosts), RPC_URL, CLUSTER=devnet|mainnet-beta,
- *      ROUND_SECS (default 3600), SEED_USDC (default 100), MAX_LATE_SECS (default 60), DRY_RUN=1 to only log.
+ *      ROUND_SECS (default 3600), SEED_USDC (default 100), MAX_LATE_SECS (default 60), DRY_RUN=1 to only log,
+ *      READ_ONLY=1 to only serve the API (markets + ranking) without opening, resolving or sponsoring: for local dev
+ *      while the hosted keeper runs.
  */
 import { createRequire } from "node:module";
 import { readFileSync, appendFileSync } from "node:fs";
@@ -16,6 +18,7 @@ import { createServer } from "node:http";
 import { Connection, Keypair, PublicKey, Transaction, TransactionInstruction, ComputeBudgetProgram, SystemProgram, LAMPORTS_PER_SOL } from "@solana/web3.js";
 import { decodePriceUpdate } from "../src/pyth";
 import { withdrawSeed, claimSeed } from "./recycle-lib";
+import { createLedger } from "./ledger";
 
 // @anchor-lang/core is CJS; load the SDK's CJS build to avoid the Node ESM named-import issue.
 const require = createRequire(import.meta.url);
@@ -27,7 +30,8 @@ const CLUSTER = process.env.CLUSTER ?? "devnet";
 const RPC_URL = process.env.RPC_URL ?? (CLUSTER === "devnet" ? "https://api.devnet.solana.com" : "https://api.mainnet-beta.solana.com");
 const ROUND_SECS = Number(process.env.ROUND_SECS ?? 3600);
 const SEED_USDC = Number(process.env.SEED_USDC ?? 100);
-const DRY_RUN = process.env.DRY_RUN === "1";
+const READ_ONLY = process.env.READ_ONLY === "1";
+const DRY_RUN = process.env.DRY_RUN === "1" || READ_ONLY;
 const MAX_LATE_SECS = Number(process.env.MAX_LATE_SECS ?? 60);
 const TICK_MS = 15_000;
 
@@ -49,6 +53,7 @@ const provider = new AnchorProvider(conn, new Wallet(keeper), { commitment: "con
 const client = PmAmmClient.fromProvider(provider, PROGRAM_ID, USDC_MINT);
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
+const ledger = createLedger(RPC_URL, { keeper: keeper.publicKey.toBase58(), usdcMint: USDC_MINT.toBase58(), log });
 const toNum = (bn: { toString(): string }) => Number(BigInt(bn.toString()));
 
 async function pyth(account: string) {
@@ -97,6 +102,11 @@ async function tick() {
       })
       .sort((a: any, b: any) => b.endTs - a.endTs),
   };
+  ledger.setMarkets(mine.map((m: any) => ({
+    pda: m.pda.toBase58(), endTs: toNum(m.a.endTs), resolved: m.a.resolved, winningSide: m.a.winningSide,
+    yesMint: m.a.yesMint.toBase58(), noMint: m.a.noMint.toBase58(),
+  })));
+  if (READ_ONLY) return;
 
   const upcoming = mine.filter((m: any) => !m.a.resolved && toNum(m.a.endTs) > now).map((m: any) => toNum(m.a.endTs));
   nextTickMs = upcoming.length ? Math.min(TICK_MS, Math.max(1_000, (Math.min(...upcoming) - now + 1) * 1000)) : TICK_MS;
@@ -199,7 +209,7 @@ async function sponsor(wallet: string): Promise<{ status: number; body: object }
   return { status: 200, body: { ok: true, sol: SPONSOR_SOL, signature: sig } };
 }
 
-if (!DRY_RUN) {
+if (!DRY_RUN || READ_ONLY) {
   createServer(async (req, res) => {
     res.setHeader("access-control-allow-origin", "*");
     res.setHeader("access-control-allow-headers", "content-type");
@@ -208,6 +218,11 @@ if (!DRY_RUN) {
       res.writeHead(200, { "content-type": "application/json", "cache-control": "max-age=5" }).end(JSON.stringify(wardSnapshot));
       return;
     }
+    if (req.method === "GET" && req.url?.startsWith("/api/ledger")) {
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "max-age=10" }).end(JSON.stringify(ledger.snapshot));
+      return;
+    }
+    if (READ_ONLY) { res.writeHead(404).end(); return; }
     if (req.method !== "POST" || !req.url?.startsWith("/api/sponsor")) { res.writeHead(404).end(); return; }
     let raw = "";
     for await (const chunk of req) { raw += chunk; if (raw.length > 1000) break; }
@@ -221,7 +236,8 @@ if (!DRY_RUN) {
   }).listen(SPONSOR_PORT, () => log(`gas sponsor on :${SPONSOR_PORT}`));
 }
 
-log(`keeper ${keeper.publicKey.toBase58()} on ${CLUSTER}${DRY_RUN ? " (dry run)" : ""}, max lateness ${MAX_LATE_SECS}s, ${held.size} held`);
+ledger.run();
+log(`keeper ${keeper.publicKey.toBase58()} on ${CLUSTER}${READ_ONLY ? " (read only)" : DRY_RUN ? " (dry run)" : ""}, max lateness ${MAX_LATE_SECS}s, ${held.size} held`);
 for (;;) {
   try { await tick(); } catch (e) { log("tick error", e); nextTickMs = TICK_MS; }
   await new Promise((r) => setTimeout(r, nextTickMs));

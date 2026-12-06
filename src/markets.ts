@@ -2,6 +2,7 @@ import { Connection, PublicKey } from "@solana/web3.js";
 import { PmAmmClient, decodeName } from "@pm-amm/sdk";
 import { priceFromReserves, i80f48ToNumber } from "@pm-amm/sdk/math";
 import { PM_AMM_PROGRAM_ID, USDC_MINT, KEEPER_AUTHORITY, API_BASE, parseMarketName } from "./config";
+import type { Ledger } from "./items";
 
 const toNum = (bn: { toString(): string }) => Number(BigInt(bn.toString()));
 
@@ -69,4 +70,14 @@ async function fetchWardMarketsRpc(conn: Connection): Promise<WardMarket[]> {
     });
   }
   return out.sort((a, b) => b.endTs - a.endTs);
+}
+
+/** Ranking + rooms, rebuilt by the keeper from on-chain history (GET /api/ledger). */
+export async function fetchLedger(): Promise<Ledger | null> {
+  try {
+    const res = await fetch(`${API_BASE}/api/ledger`);
+    return res.ok ? ((await res.json()) as Ledger) : null;
+  } catch {
+    return null;
+  }
 }

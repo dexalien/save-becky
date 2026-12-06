@@ -3,7 +3,8 @@ import { PublicKey, type Connection } from "@solana/web3.js";
 import { formatTimeRemaining } from "@pm-amm/sdk/math";
 import { PATIENTS, type Patient } from "./config";
 import { decodePriceUpdate } from "./pyth";
-import { fetchWardMarkets, type WardMarket } from "./markets";
+import { fetchWardMarkets, fetchLedger, type WardMarket } from "./markets";
+import { ITEM_BY_ID, type LedgerPlayer } from "./items";
 import { drawPortrait } from "./portraits";
 import { unlockAudio, jingle, blip, buzz } from "./audio";
 
@@ -12,14 +13,25 @@ interface Vitals { price?: number; stale?: boolean; round?: WardMarket }
 const fmtPrice = (v: number) =>
   v >= 1000 ? `$${v.toLocaleString("en-US", { maximumFractionDigits: 0 })}` : v >= 1 ? `$${v.toFixed(2)}` : `$${v.toPrecision(3)}`;
 
-export function createMenus(conn: Connection, onEnter: (p: Patient) => void) {
+export interface MenuHooks {
+  onEnter(p: Patient): void;
+  /** Spy on someone's room from the ranking. */
+  onVisit(p: LedgerPlayer): void;
+  /** This browser's wallet, to mark "YOU" in the ranking. */
+  me(): string;
+}
+
+export function createMenus(conn: Connection, hooks: MenuHooks) {
+  const { onEnter } = hooks;
   const title = document.getElementById("title")!;
   const select = document.getElementById("select")!;
+  const ranking = document.getElementById("ranking")!;
+  let rankRows: LedgerPlayer[] = [];
   const grid = select.querySelector<HTMLElement>(".cards")!;
   const info = select.querySelector<HTMLElement>(".info")!;
   const vitals = new Map<string, Vitals>();
   let focus = 0;
-  let screen: "title" | "select" | "game" = "title";
+  let screen: "title" | "select" | "ranking" | "game" = "title";
   let pollTimer = 0;
 
   // ---- title: scrolling ECG behind the logo
@@ -117,15 +129,45 @@ export function createMenus(conn: Connection, onEnter: (p: Patient) => void) {
     onEnter(p);
   }
 
-  function hideAll() { title.hidden = true; select.hidden = true; }
+  function hideAll() { title.hidden = true; select.hidden = true; ranking.hidden = true; }
+
+  // ---- ranking: P&L from on-chain history; each row opens that player's room
+  const pnl = (v: number) => `<b class="${v >= 0 ? "up" : "down"}">${v >= 0 ? "+" : ""}${v.toFixed(2)}</b>`;
+  async function renderRanking() {
+    const body = ranking.querySelector("tbody")!;
+    const totals = ranking.querySelector<HTMLElement>(".totals")!;
+    const led = await fetchLedger();
+    if (screen !== "ranking") return;
+    if (!led) { totals.textContent = "RANKING OFFLINE · TRY AGAIN SOON"; return; }
+    const t = led.totals;
+    totals.innerHTML = `<span><b>${t.players}</b> PLAYERS</span><span><b>${t.bets}</b> BETS</span><span><b>${t.volume.toFixed(0)}</b> USDC WAGERED</span><span><b>${t.rounds}</b> ROUNDS PLAYED</span>`;
+    rankRows = led.players.slice(0, 50);
+    const me = hooks.me();
+    body.innerHTML = rankRows.length
+      ? rankRows.map((p, i) => `<tr class="${p.wallet === me ? "me" : ""}" data-i="${i}">
+          <td>${i + 1}</td>
+          <td>${p.nick}${p.wallet === me ? ' <span class="you">YOU</span>' : ""}${p.lossStreak >= 2 ? ` <span class="streak">${p.lossStreak}× L</span>` : ""}</td>
+          <td>${p.wins}-${p.losses}</td>
+          <td>${pnl(p.pnl)}</td>
+          <td class="room">${p.items.map((id) => ITEM_BY_ID.get(id)?.icon ?? "").join("") || "<span class=muted>empty</span>"}</td>
+          <td><button data-visit="${i}">SPY 👁</button></td></tr>`).join("")
+      : `<tr><td colspan="6" class="muted">No bets yet. Be the first doctor on call.</td></tr>`;
+  }
+
+  function showRanking() {
+    screen = "ranking"; hideAll(); ranking.hidden = false;
+    clearInterval(pollTimer);
+    renderRanking();
+    pollTimer = window.setInterval(renderRanking, 15000);
+  }
 
   function showTitle() {
-    screen = "title"; select.hidden = true; title.hidden = false;
+    screen = "title"; select.hidden = true; ranking.hidden = true; title.hidden = false;
     requestAnimationFrame(drawEcg);
   }
 
   function showSelect() {
-    screen = "select"; title.hidden = true; select.hidden = false;
+    screen = "select"; hideAll(); select.hidden = false;
     renderCards();
     pollVitals();
     clearInterval(pollTimer);
@@ -141,6 +183,15 @@ export function createMenus(conn: Connection, onEnter: (p: Patient) => void) {
     if (card) choose(Number(card.dataset.i));
   });
   select.querySelector(".back")!.addEventListener("click", () => { blip(); showTitle(); });
+  select.querySelector(".to-ranking")!.addEventListener("click", () => { blip(); showRanking(); });
+  ranking.querySelector(".back")!.addEventListener("click", () => { blip(); showSelect(); });
+  ranking.querySelector("tbody")!.addEventListener("click", (ev) => {
+    const row = (ev.target as HTMLElement).closest<HTMLElement>("tr[data-i]");
+    const p = row && rankRows[Number(row.dataset.i)];
+    if (!p) return;
+    jingle(); hideAll(); screen = "game"; clearInterval(pollTimer);
+    hooks.onVisit(p);
+  });
   window.addEventListener("keydown", (ev) => {
     if (screen === "title" && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); start(); }
     else if (screen === "select") {
@@ -148,8 +199,9 @@ export function createMenus(conn: Connection, onEnter: (p: Patient) => void) {
       else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") move(-1);
       else if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); choose(); }
       else if (ev.key === "Escape") showTitle();
-    }
+      else if (ev.key === "r" || ev.key === "R") showRanking();
+    } else if (screen === "ranking" && ev.key === "Escape") showSelect();
   });
 
-  return { showTitle, showSelect };
+  return { showTitle, showSelect, showRanking };
 }
