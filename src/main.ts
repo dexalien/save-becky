@@ -182,6 +182,20 @@ function statusLine(m: WardMarket) {
   return ["Ends in", formatTimeRemaining(m.endTs)];
 }
 
+/** Live price vs the round's line, big: the one number a player needs. */
+function nowBlock(strike: number, resolved: boolean) {
+  const price = state.history[state.history.length - 1];
+  if (price == null || resolved) return "";
+  const fmt = (v: number) => v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const diff = price - strike;
+  const up = diff >= 0;
+  return `<div class="now ${up ? "up" : "down"}">
+      <div class="now-label">${patient.symbol} NOW</div>
+      <div class="now-price">$${fmt(price)}</div>
+      <div class="now-diff">${up ? "▲" : "▼"} ${up ? "+" : "−"}$${fmt(Math.abs(diff))} vs line $${fmt(strike)} · ${up ? `${patient.name} lives` : `${patient.name} flatlines`} if it ends here</div>
+    </div>`;
+}
+
 function renderPanel() {
   const el = document.getElementById("market")!;
   const pct = state.survival == null ? "--" : `${Math.round(state.survival * 100)}%`;
@@ -189,7 +203,7 @@ function renderPanel() {
   const P = patient.name.toUpperCase();
 
   let html = market
-    ? `<div class="q">${market.name}</div>
+    ? `${nowBlock(market.strike, market.resolved)}<div class="q">${market.name}</div>
        <div class="row"><span>Survival odds</span><b>${pct}</b></div>
        <div class="row"><span>${statusLine(market)[0]}</span><b>${statusLine(market)[1]}</b></div>`
     : `<div class="q">${patient.name} lives if ${patient.symbol} stays above the line</div>

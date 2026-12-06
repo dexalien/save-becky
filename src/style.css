@@ -1,6 +1,6 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: #000; color: #e8eef5; font-family: monospace; }
-body { display: grid; grid-template-columns: 1fr 360px; min-height: 100vh; }
+body { display: grid; grid-template-columns: 1fr 360px; height: 100vh; height: 100dvh; overflow: hidden; }
 
 #stage { position: relative; overflow: hidden; background: #000; }
 #scene { width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; display: block; }
@@ -14,10 +14,17 @@ body { display: grid; grid-template-columns: 1fr 360px; min-height: 100vh; }
   pointer-events: none;
 }
 
-#hud { background: #0a0f14; border-left: 3px solid #1f3f8f; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+#hud { background: #0a0f14; border-left: 3px solid #1f3f8f; padding: 16px; display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 #monitor { width: 100%; image-rendering: pixelated; border: 6px solid #c9d0d8; border-radius: 6px; background: #04140b; }
 
 #market .q { font-size: 15px; color: #ffe600; margin-bottom: 10px; }
+#market .now { border: 2px solid #3ddc84; background: #06200f; padding: 8px 10px; margin-bottom: 10px; }
+#market .now.down { border-color: #ff4d4d; background: #2a0808; }
+#market .now-label { font-size: 11px; color: #9fb0c0; letter-spacing: 1px; }
+#market .now-price { font: bold 30px monospace; color: #3ddc84; line-height: 1.1; }
+#market .now.down .now-price { color: #ff4d4d; }
+#market .now-diff { font-size: 12px; color: #e8eef5; margin-top: 2px; }
+@media (max-width: 640px) { #market .now-price { font-size: 24px; } }
 #market .row { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed #24313d; }
 #market .muted { color: #7b8a99; }
 .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
@@ -30,7 +37,7 @@ body { display: grid; grid-template-columns: 1fr 360px; min-height: 100vh; }
 .actions button:disabled { opacity: .45; cursor: not-allowed; }
 
 @media (max-width: 640px) {
-  body { grid-template-columns: 1fr; grid-template-rows: 56vh auto; }
+  body { grid-template-columns: 1fr; grid-template-rows: 56vh minmax(0, 1fr); grid-template-rows: 56dvh minmax(0, 1fr); }
   #hud { border-left: 0; border-top: 3px solid #1f3f8f; }
 }
 
