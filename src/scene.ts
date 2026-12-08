@@ -163,15 +163,49 @@ export function createWard(canvas: HTMLCanvasElement): Ward {
   monitor.rotation.y = -0.5;
   scene.add(monitor);
 
-  // doctor (placeholder)
+  // doctor: low-poly like the patients, dark skin, short black hair, white coat, blue tie, stethoscope.
+  // The face looks down local +z.
   const doctor = new THREE.Group();
-  const coat = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 1.1, 6), mat(0xf5f7fa));
-  coat.position.y = 1.0;
-  const dHead = new THREE.Mesh(new THREE.IcosahedronGeometry(0.17, 0), mat(0x8a5a3c));
-  dHead.position.y = 1.72;
-  const legs = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.5, 0.2), mat(0x34465e));
-  legs.position.y = 0.25;
-  doctor.add(coat, dHead, legs);
+  // the head is its own group, pivoting at the neck, so the cursed glitch can spin it
+  const dHead = new THREE.Group();
+  dHead.position.y = 1.52;
+  doctor.add(dHead);
+  const dpart = (w: number, h: number, d: number, color: number, x: number, y: number, z: number, onHead = false) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color));
+    m.position.set(x, onHead ? y - 1.6 : y, z);
+    (onHead ? dHead : doctor).add(m);
+    return m;
+  };
+  const SKIN = 0x5c3a24, HAIR = 0x15100c, COAT = 0xf5f7fa;
+  dpart(0.26, 0.5, 0.2, 0x26324a, -0.08, 0.25, 0); // legs
+  dpart(0.26, 0.5, 0.2, 0x26324a, 0.08, 0.25, 0);
+  dpart(0.16, 0.07, 0.26, 0x111111, -0.08, 0.035, 0.03); // shoes
+  dpart(0.16, 0.07, 0.26, 0x111111, 0.08, 0.035, 0.03);
+  const coat = dpart(0.56, 0.78, 0.32, COAT, 0, 0.96, 0);
+  dpart(0.5, 0.34, 0.3, COAT, 0, 0.58, 0); // coat skirt
+  dpart(0.16, 0.5, 0.02, 0x7fb2e6, 0, 1.1, 0.165); // shirt
+  dpart(0.06, 0.36, 0.03, 0x1f4fb0, 0, 1.08, 0.18); // tie
+  dpart(0.04, 0.6, 0.02, 0xdfe4ea, -0.1, 0.98, 0.165); // lapels
+  dpart(0.04, 0.6, 0.02, 0xdfe4ea, 0.1, 0.98, 0.165);
+  dpart(0.1, 0.06, 0.02, 0x1f4fb0, 0.18, 1.18, 0.17); // pocket pen
+  const armL = dpart(0.14, 0.62, 0.16, COAT, -0.36, 1.02, 0);
+  const armR = dpart(0.14, 0.62, 0.16, COAT, 0.36, 1.02, 0);
+  dpart(0.12, 0.12, 0.12, SKIN, -0.36, 0.66, 0); // hands
+  dpart(0.12, 0.12, 0.12, SKIN, 0.36, 0.66, 0);
+  // stethoscope: tubes over the shoulders and the chest piece
+  dpart(0.03, 0.34, 0.03, 0x2a2f36, -0.14, 1.2, 0.17);
+  dpart(0.03, 0.34, 0.03, 0x2a2f36, 0.14, 1.2, 0.17);
+  dpart(0.3, 0.03, 0.03, 0x2a2f36, 0, 1.36, 0.12);
+  dpart(0.08, 0.08, 0.03, 0x9aa3ad, 0.14, 1.02, 0.18);
+  // head: the same faceted low-poly ball as the patients, with short black hair on top
+  const dHeadBall = new THREE.Mesh(new THREE.IcosahedronGeometry(0.19, 0), mat(SKIN));
+  const dHair = new THREE.Mesh(new THREE.IcosahedronGeometry(0.2, 0), mat(HAIR));
+  dHair.position.set(0, 0.06, -0.05);
+  dHair.scale.set(1, 0.8, 1);
+  dHead.add(dHair, dHeadBall);
+  dpart(0.16, 0.06, 0.16, SKIN, 0, 1.37, 0); // neck
+  // a little wave so he feels alive
+  const docArms = { armL, armR };
   doctor.position.set(-1.5, 0, 0.4);
   scene.add(doctor);
 
@@ -227,6 +261,8 @@ export function createWard(canvas: HTMLCanvasElement): Ward {
 
     head.rotation.z = distress > 0.95 ? 0.6 : Math.sin(t * 0.8) * 0.05;
     doctor.rotation.y = Math.sin(t * 0.5) * 0.4 + 0.9;
+    docArms.armR.rotation.z = 0.15 + Math.max(0, Math.sin(t * 0.7)) * 0.35;
+    docArms.armL.rotation.z = -0.08;
     glitchDoctor();
     if (screenMat.map) screenMat.map.needsUpdate = true;
     decor.update(t);
