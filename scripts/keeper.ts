@@ -16,6 +16,7 @@
 import { createRequire } from "node:module";
 import { readFileSync, appendFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { getAssociatedTokenAddressSync, createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction } from "@solana/spl-token";
 import { Connection, Keypair, PublicKey, Transaction, TransactionInstruction, ComputeBudgetProgram, SystemProgram, LAMPORTS_PER_SOL } from "@solana/web3.js";
 import { decodePriceUpdate } from "../src/pyth";
 import { withdrawSeed, claimSeed } from "./recycle-lib";
@@ -247,11 +248,14 @@ async function ensureSeedFunds() {
 }
 
 // ---- devnet gas sponsor: tops up new player wallets with a little SOL for fees ----
-// POST /api/sponsor {"wallet":"<base58>"} → sends SPONSOR_SOL if the wallet has less than half of it.
+// POST /api/sponsor {"wallet":"<base58>"} → sends SPONSOR_SOL if the wallet has less than half of it, and
+// SPONSOR_USDC test USDC if it has less than 10 (fallback for when the pm-AMM faucet is unavailable).
 // Devnet only; one top-up per wallet per 24 h and a global daily cap.
 const SPONSOR_PORT = Number(process.env.PORT ?? process.env.SPONSOR_PORT ?? 8787);
 const SPONSOR_SOL = 0.01;
 const SPONSOR_DAILY_CAP = 300;
+const SPONSOR_USDC = 50;
+const SPONSOR_USDC_RESERVE = 600; // seed liquidity for five open rounds plus margin
 const sponsored = new Map<string, number>();
 let sponsoredToday = 0;
 let sponsorDay = new Date().toDateString();
@@ -265,13 +269,25 @@ async function sponsor(wallet: string): Promise<{ status: number; body: object }
   if (Date.now() - last < 86_400_000) return { status: 429, body: { error: "already topped up today" } };
   if (sponsoredToday >= SPONSOR_DAILY_CAP) return { status: 429, body: { error: "daily cap reached" } };
   const bal = await conn.getBalance(to);
-  if (bal >= (SPONSOR_SOL / 2) * LAMPORTS_PER_SOL) return { status: 200, body: { ok: true, sol: 0 } };
-  const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: keeper.publicKey, toPubkey: to, lamports: SPONSOR_SOL * LAMPORTS_PER_SOL }));
+  const needSol = bal < (SPONSOR_SOL / 2) * LAMPORTS_PER_SOL;
+  // Test USDC normally comes from the pm-AMM faucet; when it is down, new players get a starter stack from the
+  // keeper's float, keeping SPONSOR_USDC_RESERVE back for seeding rounds.
+  const theirAta = getAssociatedTokenAddressSync(USDC_MINT, to);
+  const theirUsdc = Number((await conn.getTokenAccountBalance(theirAta).catch(() => null))?.value.uiAmount ?? 0);
+  const ourUsdc = Number((await conn.getTokenAccountBalance(getAssociatedTokenAddressSync(USDC_MINT, keeper.publicKey)).catch(() => null))?.value.uiAmount ?? 0);
+  const needUsdc = theirUsdc < 10 && ourUsdc - SPONSOR_USDC >= SPONSOR_USDC_RESERVE;
+  if (!needSol && !needUsdc) return { status: 200, body: { ok: true, sol: 0, usdc: 0 } };
+  const tx = new Transaction();
+  if (needSol) tx.add(SystemProgram.transfer({ fromPubkey: keeper.publicKey, toPubkey: to, lamports: SPONSOR_SOL * LAMPORTS_PER_SOL }));
+  if (needUsdc) tx.add(
+    createAssociatedTokenAccountIdempotentInstruction(keeper.publicKey, theirAta, to, USDC_MINT),
+    createTransferInstruction(getAssociatedTokenAddressSync(USDC_MINT, keeper.publicKey), theirAta, keeper.publicKey, SPONSOR_USDC * 1_000_000));
   const sig = await provider.sendAndConfirm(tx, []);
   sponsored.set(wallet, Date.now());
   sponsoredToday++;
-  log("sponsored", wallet, SPONSOR_SOL, "SOL", sig);
-  return { status: 200, body: { ok: true, sol: SPONSOR_SOL, signature: sig } };
+  const sent = { sol: needSol ? SPONSOR_SOL : 0, usdc: needUsdc ? SPONSOR_USDC : 0 };
+  log("sponsored", wallet, sent, sig);
+  return { status: 200, body: { ok: true, ...sent, signature: sig } };
 }
 
 if (!DRY_RUN || READ_ONLY) {

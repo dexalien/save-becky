@@ -59,14 +59,14 @@ export class Player {
     try {
       const { balances, fund } = await ensureFunded(this.conn, this.publicKey);
       this.balances = balances;
-      if (balances.sol < LOW.sol) {
-        await this.requestGas();
+      if (balances.sol < LOW.sol || balances.usdc < LOW.usdc) {
+        await this.requestGas(); // SOL for fees, and test USDC when the faucet could not send it
         await this.refresh();
       }
       await this.refresh().catch(() => {});
       this.status = "ready";
       if (this.balances.sol < LOW.sol) this.note = "Waiting for devnet SOL to pay fees";
-      else if (balances.usdc < LOW.usdc && fund && !fund.funded) this.note = `Faucet: ${fund.reason}`;
+      else if (this.balances.usdc < LOW.usdc && fund && !fund.funded) this.note = `Faucet: ${fund.reason}`;
     } catch (e) {
       this.status = "error";
       this.note = e instanceof Error ? e.message : String(e);
