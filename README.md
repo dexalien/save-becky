@@ -95,7 +95,7 @@ Environment variables:
 | `READ_ONLY` | — | `1` to only serve the API (markets + ranking), for local dev next to a live keeper |
 | `LEDGER_GAP_MS` | `400` | pause between transaction reads for the ranking; lower it with a dedicated RPC (we run 100 on Helius) |
 | `KEEPER_SECRET` | — | keypair JSON contents instead of a `KEEPER_KEYPAIR` file (for hosts) |
-| `SPONSOR_PORT` | `8787` (or `PORT` if set) | keeper API: `GET /api/markets` (ward snapshot), `GET /api/ledger` (ranking + rooms), `GET /api/prices` (Pyth Pro prices for the alt ward) and `POST /api/sponsor` (devnet gas), proxied by the dev server |
+| `SPONSOR_PORT` | `8787` (or `PORT` if set) | keeper API: `GET /api/markets` (ward snapshot), `GET /api/ledger` (ranking + rooms), `GET /api/prices` (Pyth Pro prices for ETH, HYPE and DOGE) and `POST /api/sponsor` (devnet gas), proxied by the dev server |
 
 ## Credits
 - [pm-AMM](https://github.com/sparkfun-labs/pm-amm) — helpers and burner wallet kit vendored under MIT
@@ -104,4 +104,4 @@ Environment variables:
 - [Wallet Standard](https://github.com/wallet-standard/wallet-standard) for wallet connection
 
 ## Status
-Built during the Solana Perps and Prediction Markets hackathon (December 2026). Live on devnet: five patients (Becky/SOL and Sats/BTC in the general ward; Pepito/ETH, Hatty/HYPE and Shibo/DOGE in the alt ward) with 15-minute rounds, the ranking, room items and wallet connection. Next: 3D character models and more wards.
+Built during the Solana Perps and Prediction Markets hackathon (December 2026). Live on devnet: five patients (Becky/SOL, Sats/BTC and Pepito/ETH in the general ward; Hatty/HYPE and Shibo/DOGE in the alt ward) with 15-minute rounds, the ranking, room items and wallet connection. Next: 3D character models and more wards.

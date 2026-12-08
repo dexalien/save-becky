@@ -44,7 +44,7 @@ export const PATIENTS: Patient[] = [
     pronoun: "he", ward: "general", open: true, portrait: "hood", bio: "Admitted anonymously. Nobody has seen his face.",
     look: { hair: 0x2b2f36, skin: 0x3a3d44, gown: 0xf7931a, braids: false } },
   { id: "pepito", name: "Pepito", symbol: "ETH",
-    pronoun: "he", ward: "alts", open: true, portrait: "frog", bio: "A very sad frog. Has been 'about to flip' for years.",
+    pronoun: "he", ward: "general", open: true, portrait: "frog", bio: "A very sad frog. Has been 'about to flip' for years.",
     look: { hair: 0x4c9a2a, skin: 0x6fbf3b, gown: 0x3b5bdb, braids: false } },
   { id: "hatty", name: "Hatty", symbol: "HYPE",
     pronoun: "he", ward: "alts", open: true, portrait: "hatdog", bio: "Refuses to take the hat off. Lives on pure hype.",
