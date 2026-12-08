@@ -13,7 +13,7 @@ import { createWard } from "./scene";
 import { say, hush, intro, dropping, recovering } from "./subtitles";
 import { startTutorial, tutorialSeen } from "./tutorial";
 import { Player, type Position } from "./player";
-import { unlockAudio, beep, startFlatline, stopFlatline, reviveChime, toggleMute, isMuted } from "./audio";
+import { unlockAudio, beep, startFlatline, stopFlatline, reviveChime, toggleMute, isMuted, jingle } from "./audio";
 import { createMenus } from "./menus";
 import { listWallets, connectWallet, reconnectSaved, onWalletsChange } from "./wallets";
 import { startItemViews, stopItemViews } from "./itemview";
@@ -206,11 +206,30 @@ function nowBlock(strike: number, resolved: boolean) {
     </div>`;
 }
 
+/** A big "+5 USDC on SAVE" over the room, so a bet feels like a move in a game, not a form. */
+function flashBet(side: "save" | "plug", usdc: number, tokens: number) {
+  const el = document.createElement("div");
+  el.className = `betflash ${side}`;
+  el.innerHTML = `${side === "save" ? "SAVE" : "PULL THE PLUG"} · ${usdc} USDC<small>wins ${tokens.toFixed(2)} USDC if ${side === "save" ? `${patient.name} lives` : `${patient.name} flatlines`}</small>`;
+  document.getElementById("stage")!.appendChild(el);
+  setTimeout(() => el.remove(), 2600);
+}
+
+/** Betting closes this long before the end: the last minutes are for watching, not for picking a near-certain side. */
+const LOCKDOWN_SECS = 180;
+
 function renderPanel() {
   const el = document.getElementById("market")!;
   const pct = state.survival == null ? "--" : `${Math.round(state.survival * 100)}%`;
-  const live = !!market && !market.resolved && market.endTs > Date.now() / 1000 && !verdict;
+  const now = Date.now() / 1000;
+  const open = !!market && !market.resolved && market.endTs > now && !verdict;
+  const lockdown = open && market!.endTs - now <= LOCKDOWN_SECS;
+  const live = open && !lockdown;
   const P = patient.name.toUpperCase();
+  // what one USDC returns if that side wins (approximate: the pm-AMM price moves a little with the bet itself)
+  const p = state.survival;
+  const pays = (q: number | null | undefined) => (q && q > 0.01 && q < 0.99 ? `pays ${(1 / q).toFixed(1)}×` : "");
+  const paySave = pays(p), payPlug = pays(p == null ? null : 1 - p);
 
   let html = market
     ? `${nowBlock(market.strike, market.resolved)}<div class="q">${market.name}</div>
@@ -220,11 +239,15 @@ function renderPanel() {
        <div class="row"><span>Preview odds</span><b>${pct}</b></div>
        <div class="row muted"><span>Next round opening soon</span></div>`;
 
-  html += `<div class="stakes">${[1, 5, 25].map((v) => `<button data-stake="${v}" class="${v === stake ? "on" : ""}">${v} USDC</button>`).join("")}</div>
+  html += `<div class="betbar">
+    ${lockdown ? `<div class="lockdown">ICU LOCKDOWN · betting closed · verdict in ${formatTimeRemaining(market!.endTs)}</div>`
+      : live ? `<div class="barinfo"><span>Survival odds <b>${pct}</b></span><span>betting closes in <b>${formatTimeRemaining(market!.endTs - LOCKDOWN_SECS)}</b></span></div>` : ""}
+    <div class="stakes">${[1, 5, 25].map((v) => `<button data-stake="${v}" class="${v === stake ? "on" : ""}">${v} USDC</button>`).join("")}</div>
     <div class="actions">
-      <button class="save" data-bet="save" ${live && !busy ? "" : "disabled"}>SAVE ${P}</button>
-      <button class="plug" data-bet="plug" ${live && !busy ? "" : "disabled"}>PULL THE PLUG</button>
-    </div>`;
+      <button class="save" data-bet="save" ${live && !busy ? "" : "disabled"}>SAVE ${P}${live && paySave ? `<small>${paySave}</small>` : ""}</button>
+      <button class="plug" data-bet="plug" ${live && !busy ? "" : "disabled"}>PULL THE PLUG${live && payPlug ? `<small>${payPlug}</small>` : ""}</button>
+    </div>
+  </div>`;
   for (const c of claimable)
     html += `<button class="claim" data-claim="${c.m.pda}" ${busy ? "disabled" : ""}>CLAIM ${c.amount.toFixed(2)} USDC · ${c.m.patient} ${c.m.winningSide === 1 ? "lived" : "flatlined"} @ $${c.m.strike}</button>`;
 
@@ -232,7 +255,10 @@ function renderPanel() {
   for (const pda of myRoom?.pending ?? [])
     if (!claimablePdas.has(pda)) html += `<button class="pick" data-pick="${pda}" ${busy ? "disabled" : ""}>🎁 PICK YOUR ITEM · round won</button>`;
   html += `<div class="wallet">
-      <div class="row"><span>Your bets</span><b>${position.yes.toFixed(2)} SAVE · ${position.no.toFixed(2)} PLUG</b></div>
+      ${position.yes || position.no
+        ? `<div class="row"><span>If ${patient.name} lives</span><b class="${position.yes ? "win" : ""}">you get ${position.yes.toFixed(2)} USDC</b></div>
+           <div class="row"><span>If ${patient.name} flatlines</span><b class="${position.no ? "win" : ""}">you get ${position.no.toFixed(2)} USDC</b></div>`
+        : `<div class="row"><span>Your bets</span><b>none this round</b></div>`}
       <div class="row"><span>Your room</span><b>${(myRoom?.items ?? []).map((id) => ITEM_BY_ID.get(id)?.icon ?? "").join("") || "empty: win a round"}</b></div>
       <div class="row"><span>Wallet</span><b>${player.status === "funding" ? "funding…" : `${player.balances.usdc.toFixed(2)} USDC`}</b></div>
       ${walletLine()}
@@ -312,9 +338,12 @@ document.getElementById("market")!.addEventListener("click", async (ev) => {
       const side = t.dataset.bet as "save" | "plug";
       const r = await player.bet(market, side, stake);
       lastTx = { label: side === "save" ? `Bet ${stake} USDC on SAVE` : `Bet ${stake} USDC on PULL THE PLUG`, sig: r.sig };
+      hush();
+      jingle();
       say(side === "save"
-        ? { who: "doctor", text: "Somebody believes in the patient. Adorable." }
-        : { who: "nurse", text: "Did you just short the patient?" });
+        ? { who: "doctor", text: `${stake} USDC on ${patient.name}. Somebody believes in the patient. Adorable.` }
+        : { who: "nurse", text: `${stake} USDC against ${patient.name}? Did you just short the patient?` });
+      flashBet(side, stake, r.tokens);
     } else if (t.dataset.claim) {
       const c = claimable.find((x) => x.m.pda === t.dataset.claim);
       if (c) {

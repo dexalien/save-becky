@@ -88,4 +88,6 @@ export interface Ledger {
   updatedAt: number;
   totals: { players: number; bets: number; volume: number; rounds: number };
   players: LedgerPlayer[];
+  /** Present while the keeper is still reading the ward's history after a restart. */
+  syncing?: { done: number; total: number };
 }

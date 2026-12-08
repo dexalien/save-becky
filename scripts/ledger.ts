@@ -40,7 +40,9 @@ export function createLedger(rpcUrl: string, opts: { keeper: string; usdcMint: s
   const lastScan = new Map<string, number>();
   const pos = new Map<string, Map<string, Pos>>(); // market -> wallet -> position
   let markets: LedgerMarket[] = [];
-  let snapshot: Ledger = { updatedAt: 0, totals: { players: 0, bets: 0, volume: 0, rounds: 0 }, players: [] };
+  /** First full pass after a start: the ranking is incomplete until it ends. */
+  let firstPass: { done: number; total: number } | null = { done: 0, total: 0 };
+  let snapshot: Ledger = { updatedAt: 0, totals: { players: 0, bets: 0, volume: 0, rounds: 0 }, players: [], syncing: { done: 0, total: 0 } };
 
   const posOf = (market: string, wallet: string) => {
     let byWallet = pos.get(market);
@@ -144,19 +146,25 @@ export function createLedger(rpcUrl: string, opts: { keeper: string; usdcMint: s
       updatedAt: Math.floor(Date.now() / 1000),
       totals: { players: list.length, bets, volume: Math.round(volume * 100) / 100, rounds: rounds.size },
       players: list,
+      ...(firstPass ? { syncing: { ...firstPass } } : {}),
     };
   }
 
   /** Scan rounds that may have new activity: recent ones every pass, old ones every 2 minutes. */
   async function sync() {
     const now = Date.now() / 1000;
-    for (const m of markets) {
+    // newest rounds first, so recent players show up within seconds of a restart
+    const order = [...markets].sort((a, b) => b.endTs - a.endTs);
+    if (firstPass) firstPass.total = order.length;
+    for (const m of order) {
       const recent = m.endTs > now - 6 * 3600;
       if (!recent && now - (lastScan.get(m.pda) ?? 0) < 120) continue;
       try { await scan(m); lastScan.set(m.pda, now); }
       catch (e) { opts.log("ledger scan", m.pda, String(e).slice(0, 120)); await sleep(2000); }
+      if (firstPass) firstPass.done++;
       rebuild(); // publish progress while the first full scan is still running
     }
+    firstPass = null;
     rebuild();
   }
 

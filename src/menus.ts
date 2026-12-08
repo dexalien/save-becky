@@ -157,7 +157,9 @@ export function createMenus(conn: Connection, hooks: MenuHooks) {
           <td>${pnl(p.pnl)}</td>
           <td class="room">${p.items.map((id) => ITEM_BY_ID.get(id)?.icon ?? "").join("") || "<span class=muted>empty</span>"}</td>
           <td><button data-visit="${i}">SPY 👁</button></td></tr>`).join("")
-      : `<tr><td colspan="6" class="muted">No bets yet. Be the first doctor on call.</td></tr>`;
+      : `<tr><td colspan="6" class="muted">${led.syncing ? "Reading the ward's history from the chain…" : "No bets yet. Be the first doctor on call."}</td></tr>`;
+    if (led.syncing && rankRows.length)
+      body.innerHTML += `<tr><td colspan="6" class="muted">Still reading the ward's history from the chain: ${led.syncing.done}/${led.syncing.total} rounds…</td></tr>`;
   }
 
   function showRanking() {
