@@ -77,7 +77,7 @@ flowchart LR
 ```
 
 1. **Open.** The keeper reads the live price and opens a market whose line is that price, seeded with 100 test USDC at 50/50.
-2. **Bet.** Players buy SAVE or PULL THE PLUG with 1, 5 or 25 USDC. The bedside monitor draws the live price against the line; its heart rate is the survival odds.
+2. **Bet.** Players buy SAVE or PULL THE PLUG with 1, 5 or 25 USDC. The bedside monitor draws the live price against the line; its heart rate is the survival odds. Each button shows what it pays, and betting closes 3 minutes before the end (*ICU lockdown*), so the last minutes are for watching, not for picking a side that is already decided.
 3. **Settle.** At the end, the keeper takes the first Pyth price published at or after the end time: from the Pyth on-chain account for SOL and BTC, from Pyth Pro for ETH, HYPE and DOGE. It withdraws its seed just before settling and redeems it afterwards, so each round's seed is reused.
 4. **Evidence.** The settlement transaction carries a Memo with the market, the line, the closing price, its publish time, the source and how late it was. Anyone can check how each round was decided.
 5. **Never a later price.** If the price the keeper can read was published more than 60 seconds after the end, it looks up the exact closing price in Pyth Pro history. Without that, the round is held, shown as *under review*, and settled with reviewed evidence recorded as a manual resolution.
