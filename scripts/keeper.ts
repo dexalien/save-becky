@@ -8,7 +8,7 @@
  *     review and logged to held.jsonl; resolve it with scripts/resolve-held.ts and evidence from another source.
  *
  * Env: KEEPER_KEYPAIR (path to a JSON keypair) or KEEPER_SECRET (its contents, for hosts), RPC_URL, CLUSTER=devnet|mainnet-beta,
- *      ROUND_SECS (default 900), SEED_USDC (default 100), MAX_LATE_SECS (default 60), DRY_RUN=1 to only log,
+ *      ROUND_SECS (default 900), IDLE_SECS (default 900: no new rounds when nobody has opened the game for that long), SEED_USDC (default 100), MAX_LATE_SECS (default 60), DRY_RUN=1 to only log,
  *      READ_ONLY=1 to only serve the API (markets + ranking) without opening, resolving or sponsoring: for local dev
  *      while the hosted keeper runs.
  */
@@ -34,6 +34,9 @@ const READ_ONLY = process.env.READ_ONLY === "1";
 const DRY_RUN = process.env.DRY_RUN === "1" || READ_ONLY;
 const MAX_LATE_SECS = Number(process.env.MAX_LATE_SECS ?? 60);
 const TICK_MS = 15_000;
+/** Only open new rounds while someone has the game open: each round locks ~0.028 SOL of rent the program never returns. */
+const IDLE_SECS = Number(process.env.IDLE_SECS ?? 900);
+let lastVisit = 0;
 
 const PROGRAM_ID = new PublicKey("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y");
 const USDC_MINT = new PublicKey(CLUSTER === "devnet" ? "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ" : "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
@@ -153,8 +156,9 @@ async function tick() {
       if (c) log("seed recovered", c.usdc, "USDC", c.sig);
     }
 
-    // 2) open a new round if none is live
+    // 2) open a new round if none is live and someone is playing
     if (!rounds.some((m: any) => !m.a.resolved && toNum(m.a.endTs) > now)) {
+      if (now - lastVisit > IDLE_SECS) continue; // nobody around: save the rent
       await ensureSeedFunds();
       const px = await pyth(p.pyth);
       if (now - px.publishTime > 120) { log("stale Pyth price, skip open", p.symbol); continue; }
@@ -215,6 +219,7 @@ if (!DRY_RUN || READ_ONLY) {
     res.setHeader("access-control-allow-headers", "content-type");
     if (req.method === "OPTIONS") { res.writeHead(204).end(); return; }
     if (req.method === "GET" && req.url?.startsWith("/api/markets")) {
+      lastVisit = Math.floor(Date.now() / 1000);
       res.writeHead(200, { "content-type": "application/json", "cache-control": "max-age=5" }).end(JSON.stringify(wardSnapshot));
       return;
     }
