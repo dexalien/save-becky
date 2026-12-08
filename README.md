@@ -16,7 +16,7 @@ Prediction markets are one of the clearest uses of a blockchain, yet most people
 - **No setup:** a funded guest wallet on the first visit, and gas sponsored by the keeper.
 - **A reason to come back:** each win lets you add a cosmetic item to your patient's room, a losing streak slowly turns the room into a horror set, and the ranking lets you spy on other players' rooms. All of it is rebuilt from on-chain data.
 
-The same loop works for any asset with a price feed: SOL and BTC today, meme coins next, then whatever a community wants to watch together.
+The same loop works for any asset with a price feed: SOL, BTC, ETH, HYPE and DOGE today, then whatever a community wants to watch together.
 
 ## Why Solana
 - **15-minute rounds only make sense when transactions cost a fraction of a cent.** Every round costs the keeper an open, a resolution, a seed withdrawal and a claim, and each player pays for a bet and a claim. On Solana that is a rounding error, so a 15-minute market with a 1 USDC bet is viable, and a player can play several rounds in one visit.
@@ -28,7 +28,7 @@ The same loop works for any asset with a price feed: SOL and BTC today, meme coi
 1. The keeper reads the live price from Pyth and opens a market: `Becky lives if SOL >= $72.30`, seeded at 50/50, lasting 15 minutes.
 2. Players buy SAVE (YES) or PULL THE PLUG (NO). The bedside monitor shows the live price against the line, and its heart rate is the market's survival odds.
 3. When the round ends, the keeper reads the first Pyth price published at or after the end time and resolves the market. Winners claim 1 USDC per winning token. The keeper withdraws its seed liquidity just before resolving and redeems it afterwards, so each round's seed is reused.
-4. If the keeper missed the close (the price it can read was published more than `MAX_LATE_SECS` after the end), it never resolves with that later price. The round is held for review, the app shows it as *under review*, and it is resolved with `npm run resolve-held` and evidence from another source, which is recorded in the Memo as a manual resolution.
+4. If the keeper missed the close (the price it can read was published more than `MAX_LATE_SECS` after the end), it never resolves with that later price: with `PYTH_PRO_KEY` it takes the exact closing price from Pyth Pro history (also how the ETH, HYPE and DOGE rounds settle), and without it the round is held for review, the app shows it as *under review*, and it is resolved with `npm run resolve-held` and evidence from another source, which is recorded in the Memo as a manual resolution.
 
 ## Ranking and rooms
 - **Ranking:** the keeper rebuilds every player's record from on-chain history alone. It reads each transaction that touched a ward round, and the fee payer's USDC, SAVE and PLUG balance changes show what they did. A resolved round is a win if the player bought more of the winning side. P&L, wins and losses come from that, with no database. `GET /api/ledger` serves the result.
@@ -89,16 +89,19 @@ Environment variables:
 | `ROUND_SECS` | `900` | round length (program minimum: 300) |
 | `SEED_USDC` | `100` | liquidity seeded into each new round |
 | `MAX_LATE_SECS` | `60` | latest a closing price may be published after the end and still resolve automatically |
+| `IDLE_SECS` | `900` | new rounds open only if someone opened the game within this time (each round locks ~0.028 SOL of rent) |
+| `PYTH_PRO_KEY` | — | Pyth Pro API key: enables the ETH, HYPE and DOGE patients, and resolves a round from Pyth Pro history when the on-chain account has moved past its close |
 | `DRY_RUN` | — | `1` to log without sending transactions |
 | `READ_ONLY` | — | `1` to only serve the API (markets + ranking), for local dev next to a live keeper |
-| `LEDGER_GAP_MS` | `400` | pause between transaction reads for the ranking; lower it with a dedicated RPC |
+| `LEDGER_GAP_MS` | `400` | pause between transaction reads for the ranking; lower it with a dedicated RPC (we run 100 on Helius) |
 | `KEEPER_SECRET` | — | keypair JSON contents instead of a `KEEPER_KEYPAIR` file (for hosts) |
-| `SPONSOR_PORT` | `8787` (or `PORT` if set) | keeper API: `GET /api/markets` (ward snapshot), `GET /api/ledger` (ranking + rooms) and `POST /api/sponsor` (devnet gas), proxied by the dev server |
+| `SPONSOR_PORT` | `8787` (or `PORT` if set) | keeper API: `GET /api/markets` (ward snapshot), `GET /api/ledger` (ranking + rooms), `GET /api/prices` (Pyth Pro prices for the alt ward) and `POST /api/sponsor` (devnet gas), proxied by the dev server |
 
 ## Credits
 - [pm-AMM](https://github.com/sparkfun-labs/pm-amm) — helpers and burner wallet kit vendored under MIT
-- [Pyth Network](https://pyth.network/) price feeds
+- [Pyth Network](https://pyth.network/) price feeds: on-chain accounts for SOL and BTC, Pyth Pro for ETH, HYPE, DOGE and closing prices
+- [Helius](https://www.helius.dev/) RPC (hackathon perk)
 - [Wallet Standard](https://github.com/wallet-standard/wallet-standard) for wallet connection
 
 ## Status
-Built during the Solana Perps and Prediction Markets hackathon (December 2026). Live on devnet: two patients (SOL, BTC) with 15-minute rounds, the ranking, room items and wallet connection. Next: the meme ward (Pepito/PEPE, Hatty/WIF, Shibo/BONK) and 3D character models.
+Built during the Solana Perps and Prediction Markets hackathon (December 2026). Live on devnet: five patients (Becky/SOL and Sats/BTC in the general ward; Pepito/ETH, Hatty/HYPE and Shibo/DOGE in the alt ward) with 15-minute rounds, the ranking, room items and wallet connection. Next: 3D character models and more wards.

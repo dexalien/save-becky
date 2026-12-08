@@ -18,17 +18,18 @@ export const USDC_MINT =
     ? "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ" // mock USDC (devnet faucet)
     : "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"; // USDC
 
-/** A patient's vitals are a live Pyth price feed (PriceUpdateV2 account, same address on both clusters). */
+/** A patient's vitals are a live Pyth price: an on-chain PriceUpdateV2 account (same address on both clusters),
+ *  or, for feeds without a fresh account on devnet, Pyth Pro prices relayed by the keeper at /api/prices. */
 export interface Patient {
   id: string;
   name: string;
   symbol: string;
-  pythAccount: string;
+  pythAccount?: string;
   pronoun: "she" | "he";
-  ward: "general" | "memes";
+  ward: "general" | "alts";
   /** One line for the patient-select card. */
   bio: string;
-  /** Has keeper rounds. Meme patients wait for keeper-posted prices (their on-chain feeds are not kept fresh). */
+  /** Has keeper rounds. */
   open: boolean;
   /** Placeholder look until real models arrive. */
   look: { hair: number; skin: number; gown: number; braids: boolean };
@@ -42,18 +43,22 @@ export const PATIENTS: Patient[] = [
   { id: "sats", name: "Sats", symbol: "BTC", pythAccount: "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo",
     pronoun: "he", ward: "general", open: true, portrait: "hood", bio: "Admitted anonymously. Nobody has seen his face.",
     look: { hair: 0x2b2f36, skin: 0x3a3d44, gown: 0xf7931a, braids: false } },
-  { id: "pepito", name: "Pepito", symbol: "PEPE", pythAccount: "3adfGDsTjqC55Mw5MfzpcLpNMKGGPBwc9M8xAYq4VEQe",
-    pronoun: "he", ward: "memes", open: false, portrait: "frog", bio: "A very sad frog. Sadder at night.",
+  { id: "pepito", name: "Pepito", symbol: "ETH",
+    pronoun: "he", ward: "alts", open: true, portrait: "frog", bio: "A very sad frog. Has been 'about to flip' for years.",
     look: { hair: 0x4c9a2a, skin: 0x6fbf3b, gown: 0x3b5bdb, braids: false } },
-  { id: "hatty", name: "Hatty", symbol: "WIF", pythAccount: "6B23K3tkb51vLZA14jcEQVCA1pfHptzEHFA93V5dYwbT",
-    pronoun: "he", ward: "memes", open: false, portrait: "hatdog", bio: "Refuses to take the hat off. Even for surgery.",
+  { id: "hatty", name: "Hatty", symbol: "HYPE",
+    pronoun: "he", ward: "alts", open: true, portrait: "hatdog", bio: "Refuses to take the hat off. Lives on pure hype.",
     look: { hair: 0xe86f9a, skin: 0xd9a066, gown: 0x9fd8b0, braids: false } },
-  { id: "shibo", name: "Shibo", symbol: "BONK", pythAccount: "DBE3N8uNjhKPRHfANdwGvCZghWXyLPdqdSbEW2XFwBiX",
-    pronoun: "he", ward: "memes", open: false, portrait: "shiba", bio: "Very patient. Much IV. Wow.",
+  { id: "shibo", name: "Shibo", symbol: "DOGE",
+    pronoun: "he", ward: "alts", open: true, portrait: "shiba", bio: "Very patient. Much IV. Wow.",
     look: { hair: 0xe0902f, skin: 0xf0c27a, gown: 0xf7d046, braids: false } },
 ];
 
 export const OPEN_PATIENTS = PATIENTS.filter((p) => p.open);
+
+/** Price as shown to players: cents normally, 4 significant digits below $1 (DOGE). */
+export const fmtPrice = (v: number) =>
+  v >= 1 ? v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : v.toPrecision(4);
 
 /** Market name format (on-chain, <= 64 bytes): "Becky lives if SOL >= $72.30" */
 export const marketName = (p: Patient, strike: number) =>

@@ -1,8 +1,8 @@
 // Game shell: title screen ("PRESS START") and patient select, shown over the ward.
 import { PublicKey, type Connection } from "@solana/web3.js";
 import { formatTimeRemaining } from "@pm-amm/sdk/math";
-import { PATIENTS, type Patient } from "./config";
-import { decodePriceUpdate } from "./pyth";
+import { PATIENTS, API_BASE, type Patient } from "./config";
+import { decodePriceUpdate, fetchRelayedPrices } from "./pyth";
 import { fetchWardMarkets, fetchLedger, type WardMarket } from "./markets";
 import { ITEM_BY_ID, type LedgerPlayer } from "./items";
 import { drawPortrait } from "./portraits";
@@ -68,7 +68,7 @@ export function createMenus(conn: Connection, hooks: MenuHooks) {
       const status = !p.open ? "VISITING HOURS SOON"
         : live ? `ROUND ENDS ${formatTimeRemaining(v.round!.endTs)}`
         : "NEXT ROUND OPENING…";
-      card.innerHTML = `<span class="ward">${p.ward === "memes" ? "MEME WARD" : "GENERAL WARD"}</span>`;
+      card.innerHTML = `<span class="ward">${p.ward === "alts" ? "ALT WARD" : "GENERAL WARD"}</span>`;
       card.append(cv);
       card.insertAdjacentHTML("beforeend", `
         <span class="name">${p.name.toUpperCase()}</span>
@@ -80,20 +80,26 @@ export function createMenus(conn: Connection, hooks: MenuHooks) {
     });
     const p = PATIENTS[focus];
     info.innerHTML = `<b>${p.name.toUpperCase()}</b> · ${p.bio}<br><small>${
-      p.open ? `Pulse = live ${p.symbol} price from Pyth. SAVE if you think it ends above the line.` : `The meme ward opens soon: ${p.symbol} vitals are being wired in.`
+      p.open ? `Pulse = live ${p.symbol} price from Pyth. SAVE if you think it ends above the line.` : `Opening soon: ${p.symbol} vitals are being wired in.`
     }</small>`;
   }
 
   async function pollVitals() {
     try {
-      const infos = await conn.getMultipleAccountsInfo(PATIENTS.map((p) => new PublicKey(p.pythAccount)));
+      const onchain = PATIENTS.filter((p) => p.pythAccount);
+      const infos = await conn.getMultipleAccountsInfo(onchain.map((p) => new PublicKey(p.pythAccount!)));
       const now = Date.now() / 1000;
       infos.forEach((acc, i) => {
         if (!acc) return;
         const px = decodePriceUpdate(acc.data);
-        const v = vitals.get(PATIENTS[i].id) ?? {};
-        vitals.set(PATIENTS[i].id, { ...v, price: px.price, stale: now - px.publishTime > 600 });
+        const v = vitals.get(onchain[i].id) ?? {};
+        vitals.set(onchain[i].id, { ...v, price: px.price, stale: now - px.publishTime > 600 });
       });
+      const relayed = await fetchRelayedPrices(API_BASE).catch(() => ({} as Record<string, { price: number; publishTime: number }>));
+      for (const p of PATIENTS.filter((p) => !p.pythAccount)) {
+        const px = relayed[p.symbol];
+        if (px) vitals.set(p.id, { ...(vitals.get(p.id) ?? {}), price: px.price, stale: now - px.publishTime > 600 });
+      }
     } catch (e) { console.warn("vitals", e); }
     try {
       const markets = await fetchWardMarkets(conn);

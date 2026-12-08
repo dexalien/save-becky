@@ -12,7 +12,7 @@ const mat = (color: number) => new THREE.MeshLambertMaterial({ color, flatShadin
 export interface Ward {
   setMonitorTexture(canvas: HTMLCanvasElement): void;
   setDistress(level: number): void; // 0 calm .. 1 flatline
-  setPatient(look: { hair: number; skin: number; gown: number; braids: boolean }): void;
+  setPatient(look: { hair: number; skin: number; gown: number; braids: boolean }, portrait?: string): void;
   /** Cosmetic items in the room + how many rounds in a row were lost (flies, wilted flowers, flicker). */
   setDecor(items: string[], lossStreak: number): void;
   start(): void;
@@ -71,6 +71,10 @@ export function createWard(canvas: HTMLCanvasElement): Ward {
   torso.position.set(0, 0.78, -0.35);
   const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.2, 0), mat(0xf1d2bd));
   head.position.set(0, 1.0, -0.68);
+  // propped up on the pillow, looking at the visitor (the camera) instead of at the ceiling
+  head.rotation.order = "YXZ";
+  head.rotation.x = 1.25;
+  head.rotation.y = Math.atan2(2.6, 3.4 + 0.68);
   const hair = new THREE.Mesh(new THREE.IcosahedronGeometry(0.21, 0), mat(0xf3e2a0));
   hair.position.set(0, 1.04, -0.74);
   const braidL = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.03, 0.4, 4), mat(0xf3e2a0));
@@ -80,6 +84,63 @@ export function createWard(canvas: HTMLCanvasElement): Ward {
   braidR.position.x = 0.17;
   patient.add(torso, hair, head, braidL, braidR);
   scene.add(patient);
+
+  // Per-patient features, children of the head so they move with it. The patient lies on the pillow:
+  // the face looks up (+y), the top of the head points to the headboard (-z).
+  const part = (geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number) => {
+    const m = new THREE.Mesh(geo, mat(color));
+    m.position.set(x, y, z);
+    return m;
+  };
+  const kits: Record<string, THREE.Group> = {};
+  {
+    // frog: bulging eyes on top, wide mouth
+    const g = new THREE.Group();
+    for (const x of [-0.09, 0.09]) {
+      g.add(part(new THREE.IcosahedronGeometry(0.075, 0), 0x6fbf3b, x, 0.15, -0.07));
+      g.add(part(new THREE.IcosahedronGeometry(0.05, 0), 0xffffff, x, 0.2, -0.05));
+      g.add(part(new THREE.BoxGeometry(0.03, 0.03, 0.03), 0x111111, x, 0.24, -0.03));
+    }
+    g.add(part(new THREE.BoxGeometry(0.26, 0.02, 0.03), 0x7a2b2b, 0, 0.17, 0.1));
+    kits.frog = g;
+  }
+  {
+    // dog with a hat: floppy ears, snout, nose (the hat is the hair mesh, in pink)
+    const g = new THREE.Group();
+    for (const x of [-1, 1]) {
+      const ear = part(new THREE.BoxGeometry(0.07, 0.24, 0.15), 0x6e4524, x * 0.22, 0.04, -0.04);
+      ear.rotation.z = x * 0.45;
+      g.add(ear);
+    }
+    g.add(part(new THREE.BoxGeometry(0.15, 0.1, 0.13), 0xe8c08a, 0, 0.17, 0.08));
+    g.add(part(new THREE.BoxGeometry(0.06, 0.05, 0.05), 0x111111, 0, 0.23, 0.12));
+    g.add(part(new THREE.IcosahedronGeometry(0.05, 0), 0xffffff, 0, 0.04, -0.27)); // pom-pom on the hat
+    kits.hatdog = g;
+  }
+  {
+    // shiba: pointy ears, white snout and cheeks, black nose
+    const g = new THREE.Group();
+    for (const x of [-1, 1]) {
+      const ear = part(new THREE.ConeGeometry(0.08, 0.2, 4), 0xc9761c, x * 0.12, 0.1, -0.24);
+      ear.rotation.x = -0.9;
+      ear.rotation.z = x * -0.35;
+      g.add(ear);
+      g.add(part(new THREE.IcosahedronGeometry(0.06, 0), 0xfff3e0, x * 0.1, 0.14, 0.06));
+    }
+    g.add(part(new THREE.BoxGeometry(0.13, 0.09, 0.14), 0xfff3e0, 0, 0.17, 0.1));
+    g.add(part(new THREE.BoxGeometry(0.05, 0.04, 0.04), 0x111111, 0, 0.22, 0.16));
+    kits.shiba = g;
+  }
+  {
+    // hooded and anonymous: a deep hood around the head, one orange glint where the face should be
+    const g = new THREE.Group();
+    const hood = part(new THREE.IcosahedronGeometry(0.26, 0), 0x2b2f36, 0, 0.02, -0.05);
+    hood.scale.set(1, 0.85, 1.1);
+    g.add(hood);
+    g.add(part(new THREE.BoxGeometry(0.04, 0.02, 0.04), 0xf7931a, 0, 0.21, 0.02));
+    kits.hood = g;
+  }
+  for (const k of Object.values(kits)) { k.visible = false; head.add(k); }
 
   // IV pole
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.9, 5), mat(0x9aa5b1));
@@ -183,7 +244,10 @@ export function createWard(canvas: HTMLCanvasElement): Ward {
       screenMat.color.set(0xffffff);
       screenMat.needsUpdate = true;
     },
-    setPatient(look) {
+    setPatient(look, portrait) {
+      for (const [id, k] of Object.entries(kits)) k.visible = id === portrait;
+      // the frog and the shiba are bald (fur is the head itself); the hooded one hides everything under the hood
+      hair.visible = portrait !== "frog" && portrait !== "shiba" && portrait !== "hood";
       (hair.material as THREE.MeshLambertMaterial).color.set(look.hair);
       (head.material as THREE.MeshLambertMaterial).color.set(look.skin);
       (torso.material as THREE.MeshLambertMaterial).color.set(look.gown);

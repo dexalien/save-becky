@@ -49,9 +49,10 @@ body { display: grid; grid-template-columns: 1fr 360px; height: 100vh; height: 1
 .err { color: #ff6b6b; margin-top: 6px; word-break: break-word; }
 .tx { display: inline-block; margin-top: 8px; color: #3dff8a; }
 
-#beds { display: flex; gap: 6px; }
-#beds button { flex: 1; font: bold 11px monospace; padding: 8px 4px; background: #16212c; color: #c9d4df; border: 2px solid #2b3a48; cursor: pointer; }
-#beds button small { display: block; color: #7b8a99; font-weight: normal; }
+#beds { display: flex; gap: 4px; }
+#hud { overflow-x: hidden; }
+#beds button { flex: 1 1 0; min-width: 0; font: bold 10px monospace; padding: 8px 2px; overflow: hidden; text-overflow: ellipsis; background: #16212c; color: #c9d4df; border: 2px solid #2b3a48; cursor: pointer; }
+#beds button small { display: block; color: #7b8a99; font-weight: normal; font-size: 9px; overflow: hidden; text-overflow: ellipsis; }
 #beds button.on { border-color: #3dff8a; color: #3dff8a; }
 #beds .mute { flex: 0 0 40px; font-size: 16px; }
 
@@ -91,7 +92,7 @@ body { display: grid; grid-template-columns: 1fr 360px; height: 100vh; height: 1
   box-shadow: inset -4px -4px 0 rgba(0,0,0,.4), inset 4px 4px 0 rgba(255,255,255,.06); }
 .card canvas { width: 100%; aspect-ratio: 1; image-rendering: pixelated; background: #14202b; }
 .card .ward { font-size: 10px; color: #7b8a99; letter-spacing: 1px; }
-.card.memes .ward { color: #ff8ad8; }
+.card.alts .ward { color: #ff8ad8; }
 .card .name { font: 900 20px Impact, "Arial Black", sans-serif; letter-spacing: 2px; }
 .card .sym { color: #7b8a99; }
 .card .vital { font: bold 16px monospace; color: #3dff8a; }

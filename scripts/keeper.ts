@@ -9,7 +9,8 @@
  *
  * Env: KEEPER_KEYPAIR (path to a JSON keypair) or KEEPER_SECRET (its contents, for hosts), RPC_URL, CLUSTER=devnet|mainnet-beta,
  *      ROUND_SECS (default 900), IDLE_SECS (default 900: no new rounds when nobody has opened the game for that long), SEED_USDC (default 100), MAX_LATE_SECS (default 60), DRY_RUN=1 to only log,
- *      READ_ONLY=1 to only serve the API (markets + ranking) without opening, resolving or sponsoring: for local dev
+ *      PYTH_PRO_KEY (optional: ETH/HYPE/DOGE patients, live prices at /api/prices, and the exact closing price when the
+ *      on-chain account has moved on), READ_ONLY=1 to only serve the API (markets + ranking) without opening, resolving or sponsoring: for local dev
  *      while the hosted keeper runs.
  */
 import { createRequire } from "node:module";
@@ -19,6 +20,7 @@ import { Connection, Keypair, PublicKey, Transaction, TransactionInstruction, Co
 import { decodePriceUpdate } from "../src/pyth";
 import { withdrawSeed, claimSeed } from "./recycle-lib";
 import { createLedger } from "./ledger";
+import { PRO_KEY, proLatest, proAtClose } from "./pythpro";
 
 // @anchor-lang/core is CJS; load the SDK's CJS build to avoid the Node ESM named-import issue.
 const require = createRequire(import.meta.url);
@@ -37,15 +39,51 @@ const TICK_MS = 15_000;
 /** Only open new rounds while someone has the game open: each round locks ~0.028 SOL of rent the program never returns. */
 const IDLE_SECS = Number(process.env.IDLE_SECS ?? 900);
 let lastVisit = 0;
+/** Pro-only patients open rounds only while someone is in their room (each patient's round costs rent). */
+const bedVisit = new Map<string, number>();
+const wantsRound = (p: WardPatient, now: number) =>
+  p.pyth ? now - lastVisit <= IDLE_SECS : now - (bedVisit.get(p.name) ?? 0) <= IDLE_SECS;
+
+interface Close { price: number; publishTime: number; source: "pyth-onchain" | "pyth-pro"; pythAccount?: string; feedId?: number }
+async function livePrice(p: WardPatient) {
+  if (p.pyth) return pyth(p.pyth);
+  const px = (await proLatest([p.pro])).get(p.pro);
+  if (!px) throw new Error(`no Pyth Pro price for ${p.symbol}`);
+  return px;
+}
+/** The price that settles a round: first price published at/after the close, from the account or Pyth Pro history. */
+async function closingPrice(p: WardPatient, endTs: number, now: number): Promise<Close | "wait" | "held"> {
+  if (p.pyth) {
+    const px = await pyth(p.pyth);
+    if (px.publishTime < endTs) return "wait";
+    if (px.publishTime - endTs <= MAX_LATE_SECS) return { price: px.price, publishTime: px.publishTime, source: "pyth-onchain", pythAccount: p.pyth };
+    // the account moved on: only the history can give the closing price
+  }
+  if (PRO_KEY) {
+    const px = await proAtClose(p.pro, endTs).catch((e) => { log("Pyth Pro close", p.symbol, String(e)); return null; });
+    if (px && px.publishTime >= endTs) return { price: px.price, publishTime: px.publishTime, source: "pyth-pro", feedId: p.pro };
+    if (now - endTs < 600) return "wait";
+  }
+  return "held";
+}
 
 const PROGRAM_ID = new PublicKey("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y");
 const USDC_MINT = new PublicKey(CLUSTER === "devnet" ? "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ" : "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
 const MEMO_PROGRAM = new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
 
-const PATIENTS = [
-  { name: "Becky", symbol: "SOL", pyth: "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE" },
-  { name: "Sats", symbol: "BTC", pyth: "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo" },
+/** `pyth`: on-chain PriceUpdateV2 account (kept fresh on devnet). `pro`: Pyth Pro feed id (needs PYTH_PRO_KEY);
+ *  for on-chain patients it is the fallback when the keeper missed the close. */
+interface WardPatient { name: string; symbol: string; pyth?: string; pro: number }
+const ALL_PATIENTS: WardPatient[] = [
+  { name: "Becky", symbol: "SOL", pyth: "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE", pro: 6 },
+  { name: "Sats", symbol: "BTC", pyth: "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo", pro: 1 },
+  { name: "Pepito", symbol: "ETH", pro: 2 },
+  { name: "Hatty", symbol: "HYPE", pro: 110 },
+  { name: "Shibo", symbol: "DOGE", pro: 13 },
 ];
+const PATIENTS = ALL_PATIENTS.filter((p) => p.pyth || PRO_KEY);
+/** Strike in the market name: cents for normal prices, 4 significant digits below $1 (DOGE). */
+const fmtStrike = (v: number) => (v >= 1 ? v.toFixed(2) : v.toPrecision(4));
 const NAME_RE = /^(\w+) lives if (\w+) >= \$([\d.]+)$/;
 
 const keypairPath = process.env.KEEPER_KEYPAIR;
@@ -118,19 +156,20 @@ async function tick() {
     const rounds = mine.filter((m: any) => m.name.startsWith(`${p.name} lives if`));
 
     // 1) resolve expired rounds
-    for (const m of rounds.filter((m: any) => !m.a.resolved && toNum(m.a.endTs) <= now && !held.has(m.pda.toBase58()))) {
+    // held rounds are retried when Pyth Pro history is available: it has the exact closing price
+    for (const m of rounds.filter((m: any) => !m.a.resolved && toNum(m.a.endTs) <= now && (!held.has(m.pda.toBase58()) || PRO_KEY))) {
       const endTs = toNum(m.a.endTs);
       const strike = Number(NAME_RE.exec(m.name)![3]);
-      const px = await pyth(p.pyth);
-      if (px.publishTime < endTs) {
+      const close = await closingPrice(p, endTs, now);
+      if (close === "wait") {
         log(`waiting for a Pyth update after end`, m.name);
         nextTickMs = 2_000;
         continue;
       }
-      const lateBy = px.publishTime - endTs;
-      if (lateBy > MAX_LATE_SECS) {
-        // The account only keeps the latest price: resolving now would use a price from after the round.
-        const record = { market: m.pda.toBase58(), name: m.name, endTs, pythAccount: p.pyth, latestPrice: px.price, latestPublishTime: px.publishTime, lateBy, heldAt: now };
+      if (close === "held") {
+        if (held.has(m.pda.toBase58())) continue;
+        // No price from the close is available: resolving with a later one would be wrong.
+        const record = { market: m.pda.toBase58(), name: m.name, endTs, pythAccount: p.pyth, heldAt: now };
         log("HELD (missed the close, needs review)", record);
         held.add(record.market);
         if (!DRY_RUN) {
@@ -139,8 +178,9 @@ async function tick() {
         }
         continue;
       }
-      const side = px.price >= strike ? "yes" : "no";
-      const evidence = { market: m.pda.toBase58(), name: m.name, endTs, pythAccount: p.pyth, price: px.price, publishTime: px.publishTime, lateBy, side };
+      held.delete(m.pda.toBase58());
+      const side = close.price >= strike ? "yes" : "no";
+      const evidence = { market: m.pda.toBase58(), name: m.name, endTs, ...close, lateBy: close.publishTime - endTs, side };
       log("RESOLVE", evidence);
       if (DRY_RUN) continue;
       // Take the seed out first: the program only allows LP withdrawals before resolution.
@@ -158,17 +198,38 @@ async function tick() {
 
     // 2) open a new round if none is live and someone is playing
     if (!rounds.some((m: any) => !m.a.resolved && toNum(m.a.endTs) > now)) {
-      if (now - lastVisit > IDLE_SECS) continue; // nobody around: save the rent
+      if (!wantsRound(p, now)) continue; // nobody around: save the rent
       await ensureSeedFunds();
-      const px = await pyth(p.pyth);
+      const px = await livePrice(p);
       if (now - px.publishTime > 120) { log("stale Pyth price, skip open", p.symbol); continue; }
-      const name = `${p.name} lives if ${p.symbol} >= $${px.price.toFixed(2)}`;
+      const name = `${p.name} lives if ${p.symbol} >= $${fmtStrike(px.price)}`;
       log("OPEN", name, `${ROUND_SECS}s`, `seed ${SEED_USDC} USDC`);
       if (DRY_RUN) continue;
       const res = await client.send.createMarket({ name, durationSecs: ROUND_SECS, initialPriceBps: 5000, depositUsdc: SEED_USDC });
       log("opened", String(res.marketPda), res.signature);
     }
   }
+}
+
+// ---- live prices of Pyth Pro patients for the app (one upstream call per ~1.5 s, whatever the number of players)
+let proCache: { at: number; body: Record<string, { price: number; publishTime: number }> } = { at: 0, body: {} };
+let proInflight: Promise<void> | null = null;
+async function proPricesCached() {
+  if (!PRO_KEY) return {};
+  if (Date.now() - proCache.at > 1500) {
+    proInflight ??= (async () => {
+      try {
+        const pro = ALL_PATIENTS.filter((p) => !p.pyth);
+        const got = await proLatest(pro.map((p) => p.pro));
+        const body: typeof proCache.body = {};
+        for (const p of pro) { const px = got.get(p.pro); if (px) body[p.symbol] = { price: px.price, publishTime: px.publishTime }; }
+        proCache = { at: Date.now(), body };
+      } catch (e) { log("Pyth Pro latest", String(e)); }
+      finally { proInflight = null; }
+    })();
+    await proInflight;
+  }
+  return proCache.body;
 }
 
 // ---- devnet: top the keeper up from the pm-AMM test-USDC faucet when it runs low (at most once an hour)
@@ -221,6 +282,14 @@ if (!DRY_RUN || READ_ONLY) {
     if (req.method === "GET" && req.url?.startsWith("/api/markets")) {
       lastVisit = Math.floor(Date.now() / 1000);
       res.writeHead(200, { "content-type": "application/json", "cache-control": "max-age=5" }).end(JSON.stringify(wardSnapshot));
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith("/api/prices")) {
+      const now = Math.floor(Date.now() / 1000);
+      lastVisit = now;
+      const bed = new URL(req.url, "http://x").searchParams.get("bed");
+      if (bed && ALL_PATIENTS.some((p) => p.name === bed)) bedVisit.set(bed, now);
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(await proPricesCached()));
       return;
     }
     if (req.method === "GET" && req.url?.startsWith("/api/ledger")) {

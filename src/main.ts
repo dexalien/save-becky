@@ -4,13 +4,13 @@ import "./style.css";
 import { Connection } from "@solana/web3.js";
 import { capitalPhi, formatTimeRemaining } from "@pm-amm/sdk/math";
 import { solscanTxUrl, mapAnchorError } from "@pm-amm/sdk";
-import { RPC_URL, PATIENTS, OPEN_PATIENTS, type Patient } from "./config";
-import { readPythPrice } from "./pyth";
+import { RPC_URL, PATIENTS, OPEN_PATIENTS, type Patient, fmtPrice, API_BASE } from "./config";
+import { readPythPrice, fetchRelayedPrices } from "./pyth";
 import { fetchWardMarkets, fetchLedger, type WardMarket } from "./markets";
 import { offerFor, ITEMS, ITEM_BY_ID, type LedgerPlayer } from "./items";
 import { drawMonitor, type MonitorState } from "./monitor";
 import { createWard } from "./scene";
-import { say, INTRO, DROPPING, RECOVERING } from "./subtitles";
+import { say, hush, intro, dropping, recovering } from "./subtitles";
 import { Player, type Position } from "./player";
 import { unlockAudio, beep, startFlatline, stopFlatline, reviveChime, toggleMute, isMuted } from "./audio";
 import { createMenus } from "./menus";
@@ -24,7 +24,7 @@ const monitorCanvas = document.getElementById("monitor") as HTMLCanvasElement;
 const mctx = monitorCanvas.getContext("2d")!;
 const ward = createWard(document.getElementById("scene") as HTMLCanvasElement);
 ward.setMonitorTexture(monitorCanvas);
-ward.setPatient(patient.look);
+ward.setPatient(patient.look, patient.portrait);
 ward.start();
 
 const state: MonitorState = { label: "", history: [], strike: null, survival: null, flatline: false, preview: true };
@@ -66,8 +66,11 @@ const patientOf = (m: WardMarket) => PATIENTS.find((p) => p.name === m.patient) 
 async function pollPrice() {
   const p = patient;
   try {
-    const px = await readPythPrice(conn, p.pythAccount);
+    const px = p.pythAccount
+      ? await readPythPrice(conn, p.pythAccount)
+      : (await fetchRelayedPrices(API_BASE, p.name))[p.symbol];
     if (p !== patient) return; // switched beds meanwhile
+    if (!px) throw new Error(`no price for ${p.symbol}`);
     state.history.push(px.price);
     if (state.history.length > 180) state.history.shift();
   } catch (e) {
@@ -174,8 +177,8 @@ function updateOdds() {
 
   const liveRound = market && !market.resolved && market.endTs > now;
   if (liveRound && !verdict) {
-    if (s < 0.3 && mood !== "dropping") { mood = "dropping"; say(...DROPPING); }
-    else if (s > 0.7 && mood !== "recovering") { mood = "recovering"; say(...RECOVERING); }
+    if (s < 0.3 && mood !== "dropping") { mood = "dropping"; say(...dropping(patient)); }
+    else if (s > 0.7 && mood !== "recovering") { mood = "recovering"; say(...recovering(patient)); }
   }
   renderPanel();
 }
@@ -192,7 +195,7 @@ function statusLine(m: WardMarket) {
 function nowBlock(strike: number, resolved: boolean) {
   const price = state.history[state.history.length - 1];
   if (price == null || resolved) return "";
-  const fmt = (v: number) => v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fmt = fmtPrice;
   const diff = price - strike;
   const up = diff >= 0;
   return `<div class="now ${up ? "up" : "down"}">
@@ -243,7 +246,7 @@ function renderBeds() {
   document.getElementById("beds")!.innerHTML =
     `<button data-wards class="wards" title="Patient select">◀</button>` +
     `<button data-ranking class="wards" title="Ranking">🏆</button>` +
-    OPEN_PATIENTS.map((p) => `<button data-bed="${p.id}" class="${p === patient ? "on" : ""}">BED ${PATIENTS.indexOf(p) + 1} · ${p.name.toUpperCase()} <small>${p.symbol}</small></button>`).join("") +
+    OPEN_PATIENTS.map((p) => `<button data-bed="${p.id}" class="${p === patient ? "on" : ""}" title="Bed ${PATIENTS.indexOf(p) + 1} · ${p.name}">${p.symbol} <small>${p.name}</small></button>`).join("") +
     `<button data-mute class="mute" title="Sound">${isMuted() ? "🔇" : "🔊"}</button>`;
 }
 
@@ -254,7 +257,7 @@ function enterWard(p: Patient) {
     entered = true;
     patient = p;
     switchPatient(p, true);
-    setTimeout(() => say(...INTRO), 600);
+    setTimeout(() => say(...intro(patient)), 600);
   } else switchPatient(p);
 }
 
@@ -271,9 +274,9 @@ function switchPatient(p: Patient, force = false) {
   mood = "calm";
   position = { yes: 0, no: 0 };
   stopFlatline();
-  ward.setPatient(p.look);
+  ward.setPatient(p.look, p.portrait);
   renderBeds();
-  say({ who: "nurse", text: `Bed ${PATIENTS.indexOf(p) + 1}: ${p.name}. Vitals on the ${p.symbol} chart.` });
+  if (!force) { hush(); say({ who: "nurse", text: `Bed ${PATIENTS.indexOf(p) + 1}: ${p.name}.`, ms: 1400 }, ...intro(p)); }
   pollPrice();
   pollMarkets();
 }

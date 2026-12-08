@@ -104,4 +104,4 @@ export function drawMonitor(ctx: CanvasRenderingContext2D, s: MonitorState, dt: 
   ctx.textAlign = "left";
 }
 
-const fmt = (v: number) => (v >= 1000 ? v.toLocaleString("en-US", { maximumFractionDigits: 0 }) : v.toFixed(2));
+const fmt = (v: number) => (v >= 1000 ? v.toLocaleString("en-US", { maximumFractionDigits: 0 }) : v >= 1 ? v.toFixed(2) : v.toPrecision(4));
