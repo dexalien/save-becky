@@ -7,4 +7,4 @@ _internal/
 *.log
 resolutions.jsonl
 held.jsonl
-media/
+/media/
