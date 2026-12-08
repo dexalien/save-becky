@@ -15,6 +15,7 @@ import { Player, type Position } from "./player";
 import { unlockAudio, beep, startFlatline, stopFlatline, reviveChime, toggleMute, isMuted } from "./audio";
 import { createMenus } from "./menus";
 import { listWallets, connectWallet, reconnectSaved, onWalletsChange } from "./wallets";
+import { startItemViews, stopItemViews } from "./itemview";
 
 const conn = new Connection(RPC_URL, "confirmed");
 let patient: Patient = PATIENTS[0];
@@ -131,6 +132,7 @@ function scheduleMarketPoll() {
 
 function showVerdict(m: WardMarket) {
   verdict = { m, until: Date.now() + 12_000 };
+  beepsLeft = BEEPS;
   const p = patientOf(m);
   const died = m.winningSide === 2;
   const el = document.getElementById("verdict")!;
@@ -147,6 +149,10 @@ function showVerdict(m: WardMarket) {
 }
 
 // ---------------------------------------------------------------- state → view
+
+/** The monitor beeps a few times on entering a room or at a verdict, then goes quiet (the trace keeps moving). */
+const BEEPS = 3;
+let beepsLeft = BEEPS;
 
 function updateOdds() {
   const price = state.history[state.history.length - 1];
@@ -243,6 +249,7 @@ function renderBeds() {
 
 let entered = false;
 function enterWard(p: Patient) {
+  beepsLeft = BEEPS;
   if (!entered) {
     entered = true;
     patient = p;
@@ -425,8 +432,9 @@ function pickItem(pda: string): Promise<string | null> {
   const el = document.getElementById("picker")!;
   const offer = offerFor(player.address, pda);
   el.querySelector(".items")!.innerHTML = offer
-    .map((i) => `<button data-item="${i.id}"><span class="ic">${i.icon}</span><b>${i.name}</b><small>${i.blurb}</small></button>`).join("");
+    .map((i) => `<button data-item="${i.id}"><canvas class="ic3d" data-item="${i.id}" aria-label="${i.name}"></canvas><b>${i.name}</b><small>${i.blurb}</small></button>`).join("");
   el.hidden = false;
+  startItemViews(el);
   reviveChime();
   return new Promise((resolve) => {
     el.onclick = (ev) => {
@@ -434,10 +442,14 @@ function pickItem(pda: string): Promise<string | null> {
       if (!b) return;
       el.hidden = true;
       el.onclick = null;
+      stopItemViews();
       resolve(b.dataset.item ?? null);
     };
   });
 }
+
+// Dev preview of the item picker: ?picker
+if (import.meta.env.DEV && new URLSearchParams(location.search).has("picker")) setTimeout(() => pickItem("dev-preview"), 3000);
 
 function visit(p: LedgerPlayer) {
   visiting = p.wallet === player.address ? null : p;
@@ -456,7 +468,7 @@ function visit(p: LedgerPlayer) {
 
 let last = performance.now();
 function tick(now: number) {
-  drawMonitor(mctx, state, (now - last) / 1000, () => beep((state.survival ?? 0.5) < 0.3));
+  drawMonitor(mctx, state, (now - last) / 1000, () => { if (beepsLeft > 0) { beepsLeft--; beep((state.survival ?? 0.5) < 0.3); } });
   last = now;
   requestAnimationFrame(tick);
 }

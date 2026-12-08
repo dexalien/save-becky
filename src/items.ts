@@ -7,6 +7,8 @@
 
 export interface Item {
   id: string;
+  /** No longer offered or shown; kept in the list so offers for past rounds stay the same. */
+  retired?: boolean;
   icon: string;
   name: string;
   blurb: string;
@@ -17,7 +19,7 @@ export const ITEMS: Item[] = [
   { id: "crt", icon: "📺", name: "CRT TV", blurb: "Only shows the SOL chart." },
   { id: "console", icon: "🎮", name: "PS2-ish Console", blurb: "Memory card full of losses." },
   { id: "shades", icon: "🕶️", name: "Shades", blurb: "The patient can't see the red candles." },
-  { id: "balloon", icon: "🎈", name: "Balloon", blurb: "GET RICH SOON. Helium is a store of value." },
+  { id: "balloon", icon: "🎈", name: "Balloon", blurb: "GET RICH SOON. Helium is a store of value.", retired: true },
   { id: "lava", icon: "🧪", name: "Lava Lamp", blurb: "Up only, then down only." },
   { id: "plant", icon: "🪴", name: "Office Plant", blurb: "Has better hands than you." },
   { id: "poster", icon: "🖼️", name: "HODL Poster", blurb: "Framed, like your bags." },
@@ -29,7 +31,8 @@ export const ITEMS: Item[] = [
   { id: "trophy", icon: "🏆", name: "Trophy", blurb: "Participation, but on-chain." },
 ];
 
-export const ITEM_BY_ID = new Map(ITEMS.map((i) => [i.id, i]));
+/** Items a player can own and see (retired ones are dropped). */
+export const ITEM_BY_ID = new Map(ITEMS.filter((i) => !i.retired).map((i) => [i.id, i]));
 export const MEMO_PREFIX = "becky:item:";
 
 /** FNV-1a: tiny, deterministic, same result in the browser and in Node. */
@@ -47,11 +50,12 @@ export function offerFor(wallet: string, market: string): Item[] {
   const pool = [...ITEMS];
   const out: Item[] = [];
   let h = hash(`${wallet}:${market}`);
-  for (let i = 0; i < 3; i++) {
+  // Draw one extra so a retired item can be skipped; the first three draws are the same as before retiring it.
+  for (let i = 0; i < 4; i++) {
     out.push(pool.splice(h % pool.length, 1)[0]);
     h = hash(`${h}`);
   }
-  return out;
+  return out.filter((i) => !i.retired).slice(0, 3);
 }
 
 /** Stable nickname for a wallet, so the ranking is readable without accounts. */

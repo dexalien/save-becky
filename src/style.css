@@ -144,6 +144,7 @@ body { display: grid; grid-template-columns: 1fr 360px; height: 100vh; height: 1
 #picker .items button:nth-child(2) { animation-delay: .08s; } #picker .items button:nth-child(3) { animation-delay: .16s; }
 #picker .items button:hover { border-color: #ffe600; transform: translateY(-6px); box-shadow: 0 0 24px #ffe60055; }
 #picker .ic { font-size: 54px; line-height: 1.1; }
+#picker .ic3d { width: 144px; height: 120px; image-rendering: pixelated; background: radial-gradient(circle at 50% 60%, #1d2c3b, #0d1620 70%); border: 2px solid #1f2d3a; }
 #picker small { color: #9fb0c0; min-height: 2.6em; }
 #picker .foot { font-size: 12px; color: #7b8a99; }
 #picker .skip { background: none; border: 0; color: #9fb0c0; font: inherit; text-decoration: underline; cursor: pointer; }
@@ -159,6 +160,7 @@ body { display: grid; grid-template-columns: 1fr 360px; height: 100vh; height: 1
   #ranking table { font-size: 12px; }
   #picker .items button { width: 100%; max-width: 320px; flex-direction: row; text-align: left; }
   #picker .ic { font-size: 36px; }
+  #picker .ic3d { width: 96px; height: 80px; flex: none; }
 }
 
 /* ---- wallet */

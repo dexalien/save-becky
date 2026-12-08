@@ -66,14 +66,6 @@ const BUILD: Record<string, () => THREE.Object3D> = {
     g.add(at(box(0.11, 0.06, 0.02, 0x0a0a0a), -0.07, 0, 0), at(box(0.11, 0.06, 0.02, 0x0a0a0a), 0.07, 0, 0), at(box(0.06, 0.015, 0.02, 0x0a0a0a), 0, 0.02, 0));
     return at(g, 0, 1.04, -0.5);
   },
-  balloon() {
-    const g = new THREE.Group();
-    const b = at(new THREE.Mesh(new THREE.IcosahedronGeometry(0.2, 1), mat(0xff3b5c)), 0, 1.0, 0);
-    b.scale.y = 1.2;
-    b.name = "balloon";
-    g.add(b, at(box(0.006, 0.8, 0.006, 0xffffff), 0, 0.45, 0));
-    return at(g, 0.62, 0.8, 0.6);
-  },
   plant() {
     const g = new THREE.Group();
     g.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.13, 0.3, 6), mat(0xb5651d)), 0, 0.15, 0));
@@ -125,6 +117,9 @@ const BUILD: Record<string, () => THREE.Object3D> = {
 };
 
 /** Furniture that some items stand on. */
+/** A fresh copy of an item's model (for previews), or null if it has none. */
+export const buildItem = (id: string) => BUILD[id]?.() ?? null;
+
 const NIGHTSTAND_ITEMS = new Set(["flowers", "lava", "trophy"]);
 const CABINET_ITEMS = new Set(["crt", "console"]);
 
@@ -232,7 +227,6 @@ export function createDecor(env: DecorEnv) {
     root.clear();
     lossStreak = streak;
     const owned = new Set(items.filter((id) => BUILD[id]));
-    const popped = streak >= 2 && owned.delete("balloon");
     if ([...owned].some((id) => NIGHTSTAND_ITEMS.has(id))) {
       const stand = new THREE.Group();
       stand.add(at(box(0.45, 0.6, 0.4, 0xd9c7a3), 0, 0.3, 0), at(box(0.3, 0.02, 0.02, 0x7a6a50), 0, 0.42, 0.205));
@@ -242,7 +236,7 @@ export function createDecor(env: DecorEnv) {
     if ([...owned].some((id) => CABINET_ITEMS.has(id))) root.add(at(box(1.3, 0.5, 0.5, 0x8a6f4d), 1.6, 0.25, -3.6));
     for (const id of owned) if (!NIGHTSTAND_ITEMS.has(id)) root.add(BUILD[id]());
 
-    // 1 loss: flies, the balloon sags
+    // 1 loss: flies
     flies = [];
     if (streak >= 1) {
       for (let i = 0; i < Math.min(2 + streak * 2, 10); i++) {
@@ -251,27 +245,14 @@ export function createDecor(env: DecorEnv) {
         flies.push(f);
         root.add(f);
       }
-      root.traverse((o) => { if (o.name === "balloon") o.userData.sag = 0.35; });
     }
-    // 2 losses: balloon popped, flowers wilted, ants, flickering light
+    // 2 losses: flowers wilted, ants, flickering light
     ants = [];
     if (streak >= 2) {
       root.traverse((o) => {
         if (o.name === "stem") { o.rotation.z = 0.9; (o as THREE.Mesh).material = mat(0x7a6a3a); }
         if (o.name === "bloom") { o.position.y -= 0.1; (o as THREE.Mesh).material = mat(0x6b5b3e); }
       });
-      if (popped) {
-        const shreds = new THREE.Group();
-        [[0, 0, 0.16, 0.1, 0.4], [0.14, 0.05, 0.1, 0.07, 1.4], [-0.1, 0.12, 0.08, 0.06, 2.2]].forEach(([x, z, w, d, r]) => {
-          const p = at(box(w, 0.012, d, 0xc8203d), x, 0.006, z);
-          p.rotation.y = r;
-          shreds.add(p);
-        });
-        const string = at(box(0.006, 0.006, 0.7, 0xffffff), 0.05, 0.004, -0.38);
-        string.rotation.y = 0.3;
-        shreds.add(string);
-        root.add(at(shreds, 0.9, 0, 1.1));
-      }
       const count = streak >= 3 ? 40 : 14;
       for (let i = 0; i < count; i++) {
         const a = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.012, 0.015), new THREE.MeshBasicMaterial({ color: 0x1a0d05 }));
@@ -303,7 +284,6 @@ export function createDecor(env: DecorEnv) {
   function update(t: number) {
     root.traverse((o) => {
       if (o.name === "disco") o.rotation.y = lossStreak >= 3 ? t * 0.2 : t * 1.5;
-      if (o.name === "balloon") o.position.y = 1.0 - (o.userData.sag ?? 0) + Math.sin(t * 1.2) * 0.04;
       if (o.name === "lava") ((o as THREE.Mesh).material as THREE.MeshBasicMaterial).color.setHSL(0.97 + Math.sin(t) * 0.03, 1, 0.55);
     });
     flies.forEach((f) => {

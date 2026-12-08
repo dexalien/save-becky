@@ -78,7 +78,7 @@ export function drawMonitor(ctx: CanvasRenderingContext2D, s: MonitorState, dt: 
   }
 
   // heartbeat strip (lower band): beat rate follows survival odds
-  const bpm = s.flatline ? 0 : 40 + (s.survival ?? 0.5) * 100;
+  const bpm = s.flatline ? 0 : 36 + (s.survival ?? 0.5) * 48; // calm: 60 bpm at even odds, 84 at best
   const prevPhase = beatPhase;
   beatPhase += (bpm / 60) * dt;
   if (!s.flatline && Math.floor(beatPhase) > Math.floor(prevPhase)) onBeat?.();
