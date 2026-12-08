@@ -172,3 +172,15 @@ body { display: grid; grid-template-columns: 1fr 360px; height: 100vh; height: 1
 #market .wallets button { display: flex; align-items: center; gap: 6px; background: #101a24; border: 1px solid #3a4b5c; color: #e8eef5; font: 12px monospace; padding: 6px 8px; cursor: pointer; }
 #market .wallets button:hover { border-color: #ffe600; }
 #market .wallets img { width: 18px; height: 18px; }
+
+/* how to play */
+#tutorial { position: fixed; inset: 0; z-index: 50; }
+#tutorial .tut-block { position: absolute; inset: 0; }
+#tutorial .tut-spot { position: fixed; border: 2px solid #ffd400; box-shadow: 0 0 0 9999px rgba(4, 8, 14, 0.62), 0 0 18px #ffd40088; pointer-events: none; transition: all 0.25s ease; }
+#tutorial .tut-card { position: fixed; width: min(300px, calc(100vw - 16px)); background: #0b1118; border: 2px solid #ffd400; padding: 12px 14px; font: 13px/1.45 monospace; color: #dfe7ee; box-shadow: 4px 4px 0 #000; }
+#tutorial .tut-step { font-size: 10px; color: #7b8a99; letter-spacing: 1px; }
+#tutorial .tut-title { font: bold 16px Impact, "Arial Black", sans-serif; color: #ffd400; letter-spacing: 1px; margin: 2px 0 4px; text-shadow: 2px 2px 0 #000; }
+#tutorial p { margin: 0 0 10px; }
+#tutorial .tut-btns { display: flex; justify-content: space-between; align-items: center; }
+#tutorial .tut-skip { background: none; border: 0; color: #7b8a99; font: 12px monospace; text-decoration: underline; cursor: pointer; padding: 4px 0; }
+#tutorial .tut-next { background: #ffd400; color: #111; border: 0; font: bold 12px monospace; padding: 7px 12px; cursor: pointer; box-shadow: 2px 2px 0 #000; }

@@ -11,6 +11,7 @@ import { offerFor, ITEMS, ITEM_BY_ID, type LedgerPlayer } from "./items";
 import { drawMonitor, type MonitorState } from "./monitor";
 import { createWard } from "./scene";
 import { say, hush, intro, dropping, recovering } from "./subtitles";
+import { startTutorial, tutorialSeen } from "./tutorial";
 import { Player, type Position } from "./player";
 import { unlockAudio, beep, startFlatline, stopFlatline, reviveChime, toggleMute, isMuted } from "./audio";
 import { createMenus } from "./menus";
@@ -236,6 +237,7 @@ function renderPanel() {
       <div class="row"><span>Wallet</span><b>${player.status === "funding" ? "funding…" : `${player.balances.usdc.toFixed(2)} USDC`}</b></div>
       ${walletLine()}
       ${player.note ? `<div class="row muted"><span>${player.note}</span></div>` : ""}
+      <div class="row muted"><span></span><button class="link" data-help>how to play</button></div>
       ${errorMsg ? `<div class="err">${errorMsg}</div>` : ""}
       ${lastTx ? `<a class="tx" href="${solscanTxUrl(lastTx.sig, "devnet")}" target="_blank" rel="noopener">${lastTx.label} ↗</a>` : ""}
     </div>`;
@@ -258,6 +260,7 @@ function enterWard(p: Patient) {
     patient = p;
     switchPatient(p, true);
     setTimeout(() => say(...intro(patient)), 600);
+    if (!tutorialSeen()) setTimeout(() => startTutorial(patient), 1800);
   } else switchPatient(p);
 }
 
@@ -298,6 +301,7 @@ document.getElementById("market")!.addEventListener("click", async (ev) => {
   unlockAudio();
   const t = (ev.target as HTMLElement).closest("button");
   if (!t || t.disabled) return;
+  if (t.dataset.help !== undefined) return startTutorial(patient);
   if (t.dataset.stake) { stake = Number(t.dataset.stake); return renderPanel(); }
   if (t.dataset.connect !== undefined) return startConnect(t.dataset.connect);
   if (t.dataset.disconnect !== undefined) { await player.wallet?.disconnect(); await switchWallet(null); return; }
