@@ -67,15 +67,13 @@ Save Becky turns one market into something anyone can read at a glance: a patien
 ## How a round works
 
 ```mermaid
-flowchart TD
-  O[Keeper reads the live Pyth price] --> M[Opens a pm-AMM market<br/>'Becky lives if SOL >= $59.02'<br/>seeded 50/50, 15 minutes]
-  M --> B[Players buy SAVE - YES<br/>or PULL THE PLUG - NO]
-  B --> E[Round ends]
-  E --> P{First Pyth price published<br/>at or after the end}
-  P -- on-chain account, within 60 s --> R[Settle the market<br/>+ Memo with price, publish time, source]
-  P -- account moved past the close --> H[Pyth Pro history:<br/>exact price at the close]
-  H --> R
-  R --> C[Winners claim 1 USDC per winning token<br/>and pick an item for their room]
+flowchart LR
+  O[Live Pyth price] --> M[Open market<br/>line = that price<br/>50/50 · 15 min]
+  M --> B[Bets:<br/>SAVE = YES<br/>PLUG = NO]
+  B --> P{Close: first Pyth price<br/>at or after the end}
+  P -- on-chain, ≤ 60 s late --> R[Settle + Memo<br/>price · time · source]
+  P -- later --> H[Pyth Pro history] --> R
+  R --> C[Winners claim<br/>+ pick a room item]
 ```
 
 1. **Open.** The keeper reads the live price and opens a market whose line is that price, seeded with 100 test USDC at 50/50.
